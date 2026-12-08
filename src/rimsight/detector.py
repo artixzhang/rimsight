@@ -245,10 +245,10 @@ class HoopDetector:
         self,
         weights: str | Path | None = None,
         device: str = "auto",
-        conf: float = 0.60,
+        conf: float = 0.45,
         imgsz: int = 640,
         offset_ratio: float = DEFAULT_OFFSET_RATIO,
-        min_kpt_conf: float = 0.35,
+        min_kpt_conf: float = 0.40,
         validate_geometry: bool = True,
     ) -> None:
         self.weights_path = resolve_default_weights(weights)

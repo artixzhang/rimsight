@@ -45,13 +45,14 @@ uv run rimsight-live --camera-name "FaceTime"
 uv run rimsight-live --prefer external
 
 # 4. 常用选项：指定索引、镜像画面、录屏、调节置信度/偏移比例或关闭时序平滑对比
-uv run rimsight-live --source 0 --mirror --conf 0.60 --offset-ratio 0.20
+uv run rimsight-live --source 0 --mirror --conf 0.45 --offset-ratio 0.20
 uv run rimsight-live --source /path/to/video.mp4 --save-video runs/demo_out.mp4
 ```
 
 **实时窗口快捷键**：
 - `q` / `ESC`：退出
 - `+` / `-`：实时增减篮筐目标点向上偏移比例（步进 `0.02`）
+- `[` / `]`：实时增减检测置信度阈值（步进 `0.05`）
 - `t`：切换时序稳像滤波（`ON` / `RAW`）
 - `c`：在可用物理摄像头之间循环切换
 - `m`：切换画面水平镜像
@@ -65,7 +66,7 @@ uv run rimsight-live --source /path/to/video.mp4 --save-video runs/demo_out.mp4
 ## 批量图片预测与 JSON 导出
 
 ```bash
-uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions --offset-ratio 0.20 --conf 0.60
+uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions --offset-ratio 0.20 --conf 0.45
 ```
 
 会在输出目录生成标注后的图片及 `predictions.json`，每个检测框包含：
@@ -83,8 +84,8 @@ uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions 
 import cv2
 from rimsight import RimSightDetector, HoopTracker, draw_detections
 
-detector = RimSightDetector(offset_ratio=0.20, conf=0.60)  # 自动加载打包权重并启用几何过滤
-tracker = HoopTracker(min_hits=3, max_missed=4)            # 多帧确认 + One-Euro 角点稳像
+detector = RimSightDetector(offset_ratio=0.20, conf=0.45)  # 自动加载打包权重并启用几何过滤
+tracker = HoopTracker(min_hits=2, max_missed=5)            # 多帧确认 + One-Euro 角点稳像
 
 frame = cv2.imread("court.jpg")
 raw_dets = detector.detect(frame)

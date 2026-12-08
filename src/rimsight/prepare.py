@@ -271,17 +271,15 @@ def _generate_hard_negative_rect(rng: np.random.Generator, idx: int) -> np.ndarr
         bw_px = max(3, int(rng.uniform(0.02, 0.07) * min(patch_w, patch_h)))
         cv2.rectangle(patch, (0, 0), (patch_w - 1, patch_h - 1), border, bw_px)
 
-        # Optionally draw inner rectangle / text lines / window panes (strongest false-positive mimic!)
-        if rng.random() < 0.65:
-            ix1 = int(patch_w * rng.uniform(0.18, 0.35))
-            ix2 = int(patch_w * rng.uniform(0.65, 0.82))
-            iy1 = int(patch_h * rng.uniform(0.20, 0.45))
-            iy2 = int(patch_h * rng.uniform(0.65, 0.88))
-            inner_col = tuple(int(v) for v in rng.integers(10, 110, size=3))
-            cv2.rectangle(patch, (ix1, iy1), (ix2, iy2), inner_col, max(2, bw_px // 2))
+        # Optionally draw window mullions or text-like lines, NEVER a centered backboard-like inner shooter's box
         if style == 2:
             cv2.line(patch, (patch_w // 2, 0), (patch_w // 2, patch_h), border, max(2, bw_px // 2))
             cv2.line(patch, (0, patch_h // 2), (patch_w, patch_h // 2), border, max(2, bw_px // 2))
+        elif style == 0 and rng.random() < 0.5:
+            # Horizontal writing lines on a whiteboard
+            for frac in (0.25, 0.45, 0.65):
+                y_ln = int(patch_h * frac)
+                cv2.line(patch, (int(patch_w * 0.1), y_ln), (int(patch_w * 0.85), y_ln), (120, 120, 120), 2)
 
         M = cv2.getPerspectiveTransform(
             np.array([[0, 0], [patch_w - 1, 0], [patch_w - 1, patch_h - 1], [0, patch_h - 1]], np.float32),
@@ -299,6 +297,36 @@ def _generate_hard_negative_rect(rng: np.random.Generator, idx: int) -> np.ndarr
     return img
 
 
+def _make_indoor_robust_variant(
+    im: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Create a realistic indoor / low-contrast / non-orange-rim appearance variant."""
+    out = cv2.resize(im, (896, 504), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+
+    # Desaturate / shift rim hue so the model does not over-rely on bright orange rims or blue sky
+    hsv = cv2.cvtColor(out.astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
+    sat_scale = float(rng.uniform(0.15, 0.65))
+    val_scale = float(rng.uniform(0.55, 0.95))
+    hsv[..., 1] = np.clip(hsv[..., 1] * sat_scale, 0, 255)
+    hsv[..., 2] = np.clip(hsv[..., 2] * val_scale, 0, 255)
+    out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
+
+    # Mild indoor fluorescent glare / uneven illumination gradient
+    h, w = out.shape[:2]
+    gx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    gy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    cx, cy = float(rng.uniform(-0.6, 0.6)), float(rng.uniform(-0.6, 0.6))
+    glare = np.exp(-((gx - cx) ** 2 + (gy - cy) ** 2) / float(rng.uniform(0.25, 0.9)))
+    out = np.clip(out + glare[..., None] * float(rng.uniform(10.0, 35.0)), 0, 255).astype(np.uint8)
+
+    # Mild webcam sensor noise / motion blur
+    if rng.random() < 0.5:
+        out = cv2.GaussianBlur(out, (3, 3), float(rng.uniform(0.5, 1.1)))
+    noise = rng.normal(0.0, float(rng.uniform(2.0, 6.0)), size=out.shape)
+    return np.clip(out.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+
 def convert_dataset(
     src_dir: Path,
     dst_dir: Path,
@@ -307,8 +335,8 @@ def convert_dataset(
     dedup_train: bool = True,
     aspect_aug: bool = True,
     bg_dir: Path | None = None,
-    max_bg: int = 60,
-    hard_negatives: int = 30,
+    max_bg: int = 40,
+    hard_negatives: int = 10,
     seed: int = 42,
 ) -> None:
     if dst_dir.exists():
@@ -372,7 +400,7 @@ def convert_dataset(
             n_objs += _write_sample(out_img_dir, out_lbl_dir, stem, im, ordered_objs, offset_ratio)
             n_images += 1
 
-            # 2. Train-only realistic 16:9 aspect-ratio & multi-scale zoom-out variants
+            # 2. Train-only realistic 16:9 aspect-ratio, multi-scale & indoor-lighting variants
             if split == "train" and aspect_aug and ordered_objs:
                 wide_im = cv2.resize(im, (896, 504), interpolation=cv2.INTER_LINEAR)
                 n_objs += _write_sample(
@@ -383,6 +411,12 @@ def convert_dataset(
                 zoom_im, zoom_objs = _make_zoomed_169_variant(im, ordered_objs, rng)
                 n_objs += _write_sample(
                     out_img_dir, out_lbl_dir, f"{stem}__zoom169", zoom_im, zoom_objs, offset_ratio
+                )
+                n_images += 1
+
+                indoor_im = _make_indoor_robust_variant(im, rng)
+                n_objs += _write_sample(
+                    out_img_dir, out_lbl_dir, f"{stem}__indoor169", indoor_im, ordered_objs, offset_ratio
                 )
                 n_images += 1
 
@@ -486,14 +520,14 @@ def main() -> None:
     parser.add_argument(
         "--max-bg",
         type=int,
-        default=60,
-        help="Maximum real background negative images to include from --bg-dir (default: 60)",
+        default=40,
+        help="Maximum real background negative images to include from --bg-dir (default: 40)",
     )
     parser.add_argument(
         "--hard-negatives",
         type=int,
-        default=30,
-        help="Number of synthetic rectangular distractor negative images to generate (default: 30)",
+        default=10,
+        help="Number of synthetic rectangular distractor negative images to generate (default: 10)",
     )
     args = parser.parse_args()
     convert_dataset(

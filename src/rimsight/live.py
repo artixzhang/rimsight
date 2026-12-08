@@ -26,6 +26,19 @@ from .detector import (
 from .tracker import HoopTracker
 
 
+def _ascii_hud_label(cam_info: CameraInfo | None, resolved_source: int | str) -> str:
+    """Format an ASCII-safe camera name for OpenCV cv2.putText (which renders non-ASCII as '?')."""
+    if cam_info is None:
+        raw = str(resolved_source)
+        cleaned = "".join(ch for ch in raw if 32 <= ord(ch) < 127).strip()
+        return (cleaned or "video")[:20]
+    cleaned = "".join(ch for ch in cam_info.name if 32 <= ord(ch) < 127).strip()
+    cleaned = " ".join(cleaned.split())
+    if cleaned:
+        return f"{cleaned[:16]} #{cam_info.index}"
+    return f"{cam_info.kind} #{cam_info.index}"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Real-time YOLO26-Pose backboard & hoop target detection on webcam or video."
@@ -69,11 +82,11 @@ def main() -> None:
         default="auto",
         help="Inference device: 'auto' (CUDA -> MPS -> CPU), '0', 'mps', or 'cpu'",
     )
-    parser.add_argument("--conf", type=float, default=0.60, help="Detection confidence threshold")
+    parser.add_argument("--conf", type=float, default=0.45, help="Detection confidence threshold")
     parser.add_argument(
         "--min-kpt-conf",
         type=float,
-        default=0.35,
+        default=0.40,
         help="Minimum corner keypoint confidence required to accept a backboard detection",
     )
     parser.add_argument("--imgsz", type=int, default=640, help="Inference image size")
@@ -91,14 +104,14 @@ def main() -> None:
     parser.add_argument(
         "--min-hits",
         type=int,
-        default=3,
-        help="Consecutive frames required to confirm a target before displaying (default: 3)",
+        default=2,
+        help="Consecutive frames required to confirm a target before displaying (default: 2)",
     )
     parser.add_argument(
         "--max-missed",
         type=int,
-        default=4,
-        help="Dropped frames tolerated before clearing a confirmed target (default: 4)",
+        default=5,
+        help="Dropped frames tolerated before clearing a confirmed target (default: 5)",
     )
     parser.add_argument("--width", type=int, default=1280, help="Requested webcam width (0=default)")
     parser.add_argument("--height", type=int, default=720, help="Requested webcam height (0=default)")
@@ -180,16 +193,17 @@ def main() -> None:
         writer = cv2.VideoWriter(str(out_path), fourcc, fps_in, (w_in, h_in))
 
     offset_ratio = args.offset_ratio
+    conf_thresh = args.conf
     mirror = args.mirror
     smooth_enabled = not args.no_smooth
     paused = False
     smooth_fps = 0.0
-    win_name = "RimSight (YOLO26-Pose) | q:quit +/-:offset t:smooth c:cam m:mirror s:snap space:pause"
+    win_name = "RimSight (YOLO26-Pose) | q:quit +/-:off [/]:conf t:smooth c:cam m:mirror s:snap"
 
     if not args.no_show:
         print(
-            "[rimsight-live] Controls: [q/ESC] quit | [+/-] offset | [t] toggle smooth | "
-            "[c] switch camera | [m] mirror | [s] snapshot | [space] pause"
+            "[rimsight-live] Controls: [q/ESC] quit | [+/-] offset | [[/]] conf | "
+            "[t] toggle smooth | [c] switch camera | [m] mirror | [s] snapshot | [space] pause"
         )
 
     last_vis = None
@@ -206,7 +220,7 @@ def main() -> None:
                 if mirror:
                     frame = cv2.flip(frame, 1)
 
-                raw_dets = detector.detect(frame, offset_ratio=offset_ratio)
+                raw_dets = detector.detect(frame, conf=conf_thresh, offset_ratio=offset_ratio)
                 dets = (
                     tracker.update(raw_dets, offset_ratio=offset_ratio, timestamp=t0)
                     if smooth_enabled
@@ -219,12 +233,12 @@ def main() -> None:
                 smooth_fps = inst_fps if smooth_fps == 0.0 else 0.85 * smooth_fps + 0.15 * inst_fps
 
                 smooth_tag = "ON" if smooth_enabled else "RAW"
-                short_cam = cam_info.name[:22] if cam_info is not None else str(resolved_source)[:22]
+                short_cam = _ascii_hud_label(cam_info, resolved_source)
                 hud = (
-                    f"FPS: {smooth_fps:4.1f} | {short_cam} | smooth: {smooth_tag} | "
-                    f"off: {offset_ratio:.2f} | hoops: {len(dets)}"
+                    f"FPS: {smooth_fps:4.1f} | {short_cam} | {smooth_tag} | "
+                    f"conf: {conf_thresh:.2f} | off: {offset_ratio:.2f} | hoops: {len(dets)}"
                 )
-                cv2.rectangle(vis, (8, 8), (min(vis.shape[1] - 8, 760), 38), (20, 20, 20), -1)
+                cv2.rectangle(vis, (8, 8), (min(vis.shape[1] - 8, 840), 38), (20, 20, 20), -1)
                 cv2.putText(
                     vis,
                     hud,
@@ -260,6 +274,10 @@ def main() -> None:
                 offset_ratio = min(0.80, round(offset_ratio + 0.02, 2))
             elif key in (ord("-"), ord("_")):
                 offset_ratio = max(0.00, round(offset_ratio - 0.02, 2))
+            elif key == ord("]"):
+                conf_thresh = min(0.95, round(conf_thresh + 0.05, 2))
+            elif key == ord("["):
+                conf_thresh = max(0.10, round(conf_thresh - 0.05, 2))
             elif key == ord("t"):
                 smooth_enabled = not smooth_enabled
                 tracker.reset()

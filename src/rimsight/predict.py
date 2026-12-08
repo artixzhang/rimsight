@@ -50,11 +50,11 @@ def main() -> None:
         default=DEFAULT_OFFSET_RATIO,
         help="Upward offset ratio from bottom center toward top center (default: 0.20)",
     )
-    parser.add_argument("--conf", type=float, default=0.60, help="Confidence threshold")
+    parser.add_argument("--conf", type=float, default=0.45, help="Confidence threshold")
     parser.add_argument(
         "--min-kpt-conf",
         type=float,
-        default=0.35,
+        default=0.40,
         help="Minimum corner keypoint confidence required to accept a backboard detection",
     )
     parser.add_argument("--imgsz", type=int, default=640, help="Inference image size")
