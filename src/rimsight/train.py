@@ -24,7 +24,7 @@ def main() -> None:
         default="datasets/hoop_pose/data.yaml",
         help="Path to YOLO26-Pose dataset data.yaml",
     )
-    parser.add_argument("--epochs", type=int, default=150, help="Number of training epochs")
+    parser.add_argument("--epochs", type=int, default=160, help="Number of training epochs")
     parser.add_argument("--imgsz", type=int, default=640, help="Input image size")
     parser.add_argument("--batch", type=int, default=16, help="Batch size")
     parser.add_argument(
@@ -33,7 +33,7 @@ def main() -> None:
         default="auto",
         help="Training device: 'auto' (CUDA -> MPS -> CPU), '0', 'mps', or 'cpu'",
     )
-    parser.add_argument("--lr0", type=float, default=1e-3, help="Initial learning rate")
+    parser.add_argument("--lr0", type=float, default=8e-4, help="Initial learning rate")
     parser.add_argument(
         "--patience",
         type=int,
@@ -62,19 +62,25 @@ def main() -> None:
         cos_lr=True,
         warmup_epochs=5.0,
         patience=args.patience,
+        # Stronger corner localization & background discrimination
+        pose=18.0,
+        cls=1.0,
+        box=7.5,
+        # Geometry-preserving augmentations (disable erasing so corners aren't masked out!)
         fliplr=0.5,
         flipud=0.0,
-        degrees=12.0,
+        degrees=10.0,
         translate=0.15,
         scale=0.5,
         shear=2.0,
-        perspective=0.0005,
+        perspective=0.0004,
         hsv_h=0.015,
         hsv_s=0.6,
-        hsv_v=0.4,
-        mosaic=0.8,
-        close_mosaic=25,
-        project=args.project,
+        hsv_v=0.45,
+        erasing=0.0,
+        mosaic=0.30,
+        close_mosaic=35,
+        project=str(Path(args.project).resolve()),
         name=args.name,
         exist_ok=True,
         plots=True,
@@ -85,7 +91,10 @@ def main() -> None:
 
     save_dir = Path(results.save_dir)
     print(f"\n[rimsight-train] Done! Checkpoints saved under: {save_dir / 'weights'}")
-    print(f"  Tip: copy {save_dir / 'weights' / 'last.pt'} -> weights/rimsight-yolo26s-pose.pt to update default weights.")
+    print(
+        f"  Tip: copy {save_dir / 'weights' / 'best.pt'} -> weights/rimsight-yolo26s-pose.pt "
+        "to update default weights."
+    )
 
 
 if __name__ == "__main__":

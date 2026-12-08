@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,8 +56,9 @@ def resolve_default_weights(weights: str | Path | None = None) -> Path:
         pkg_dir / "assets" / DEFAULT_WEIGHT_NAME,
         pkg_dir.parent.parent / "weights" / DEFAULT_WEIGHT_NAME,
         Path.cwd() / "weights" / DEFAULT_WEIGHT_NAME,
+        pkg_dir.parent.parent / "runs" / "pose" / "rimsight_yolo26s_pose" / "weights" / "best.pt",
+        pkg_dir.parent.parent / "runs" / "pose" / "yolo26s_hoop_pose" / "weights" / "best.pt",
         pkg_dir.parent.parent / "runs" / "pose" / "rimsight_yolo26s_pose" / "weights" / "last.pt",
-        pkg_dir.parent.parent / "runs" / "pose" / "yolo26s_hoop_pose" / "weights" / "last.pt",
     ]
     for cand in candidates:
         if cand.exists():
@@ -67,6 +69,117 @@ def resolve_default_weights(weights: str | Path | None = None) -> Path:
         f"Could not locate default weights '{DEFAULT_WEIGHT_NAME}'. Searched:\n  - {searched}\n"
         "Pass --weights /path/to/model.pt explicitly."
     )
+
+
+def order_quad_corners(corners_xy: np.ndarray) -> np.ndarray:
+    """Canonically order 4 corners as [TL, TR, BR, BL] to prevent twisted quads."""
+    pts = np.asarray(corners_xy, dtype=np.float64)[:4]
+    idx_x = np.argsort(pts[:, 0])
+    left = pts[idx_x[:2]]
+    right = pts[idx_x[2:]]
+    tl, bl = left[np.argsort(left[:, 1])]
+    tr, br = right[np.argsort(right[:, 1])]
+    return np.array([tl, tr, br, bl], dtype=np.float64)
+
+
+def _quad_area(quad: np.ndarray) -> float:
+    x, y = quad[:, 0], quad[:, 1]
+    return 0.5 * float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+def validate_backboard_quad(
+    corners_xy: np.ndarray,
+    bbox_xyxy: np.ndarray,
+    *,
+    hoop_pred_xy: np.ndarray | None = None,
+    kpt_conf: np.ndarray | None = None,
+    min_kpt_conf: float = 0.35,
+    min_edge_px: float = 12.0,
+    min_area_px: float = 250.0,
+) -> bool:
+    """Reject geometrically impossible or low-confidence backboard corner predictions."""
+    if corners_xy.shape != (4, 2) or not np.all(np.isfinite(corners_xy)):
+        return False
+
+    if kpt_conf is not None and len(kpt_conf) >= 4:
+        corner_confs = np.asarray(kpt_conf[:4], dtype=np.float64)
+        if float(corner_confs.min()) < min_kpt_conf:
+            return False
+
+    tl, tr, br, bl = corners_xy
+
+    # 1. Convexity with consistent clockwise winding in image coordinates (x right, y down)
+    crosses = []
+    for i in range(4):
+        v1 = corners_xy[(i + 1) % 4] - corners_xy[i]
+        v2 = corners_xy[(i + 2) % 4] - corners_xy[(i + 1) % 4]
+        crosses.append(float(v1[0] * v2[1] - v1[1] * v2[0]))
+    if not all(c > 1e-3 for c in crosses):
+        return False
+
+    # 2. Edge lengths and area sanity
+    top_len = float(np.linalg.norm(tr - tl))
+    bot_len = float(np.linalg.norm(br - bl))
+    left_len = float(np.linalg.norm(bl - tl))
+    right_len = float(np.linalg.norm(br - tr))
+    if min(top_len, bot_len, left_len, right_len) < min_edge_px:
+        return False
+
+    area = _quad_area(corners_xy)
+    if area < min_area_px:
+        return False
+
+    # 3. Physically plausible perspective trapezoid ratios
+    horiz_ratio = max(top_len, bot_len) / max(min(top_len, bot_len), 1e-6)
+    vert_ratio = max(left_len, right_len) / max(min(left_len, right_len), 1e-6)
+    if horiz_ratio > 2.85 or vert_ratio > 2.85:
+        return False
+
+    w_avg = 0.5 * (top_len + bot_len)
+    h_avg = 0.5 * (left_len + right_len)
+    aspect = w_avg / max(h_avg, 1e-6)
+    if aspect < 0.25 or aspect > 3.6:
+        return False
+
+    # 4. Uprightness: bottom edge below top edge, tilt within ±55 deg
+    m_top = 0.5 * (tl + tr)
+    m_bot = 0.5 * (bl + br)
+    dy = float(m_bot[1] - m_top[1])
+    dx = float(m_top[0] - m_bot[0])
+    if dy <= 0.0:
+        return False
+    tilt_deg = abs(math.degrees(math.atan2(dx, dy)))
+    if tilt_deg > 55.0:
+        return False
+
+    # 5. Consistency with predicted bounding box
+    x1, y1, x2, y2 = map(float, bbox_xyxy[:4])
+    bw = max(x2 - x1, 1.0)
+    bh = max(y2 - y1, 1.0)
+    bbox_area = bw * bh
+    if (area / bbox_area) < 0.28:
+        return False
+
+    margin_x = 0.25 * bw + 8.0
+    margin_y = 0.25 * bh + 8.0
+    if (
+        float(corners_xy[:, 0].min()) < x1 - margin_x
+        or float(corners_xy[:, 0].max()) > x2 + margin_x
+        or float(corners_xy[:, 1].min()) < y1 - margin_y
+        or float(corners_xy[:, 1].max()) > y2 + margin_y
+    ):
+        return False
+
+    # 6. Consistency between direct hoop keypoint and geometric hoop position
+    if hoop_pred_xy is not None and np.all(np.isfinite(hoop_pred_xy)):
+        hoop_conf = float(kpt_conf[4]) if (kpt_conf is not None and len(kpt_conf) >= 5) else 1.0
+        if hoop_conf >= min_kpt_conf:
+            hoop_geom = compute_hoop_from_corners(corners_xy, offset_ratio=DEFAULT_OFFSET_RATIO)
+            dist = float(np.linalg.norm(hoop_pred_xy - hoop_geom))
+            if dist > 0.75 * max(w_avg, h_avg):
+                return False
+
+    return True
 
 
 def compute_hoop_from_corners(
@@ -93,6 +206,7 @@ class HoopDetection:
     hoop_target_pred_xy: np.ndarray  # shape (2,): direct keypoint 4 from model
     hoop_target_geom_xy: np.ndarray  # shape (2,): derived from 4 corners + offset_ratio
     kpt_conf: np.ndarray | None = None  # shape (5,)
+    track_id: int | None = None
 
     @property
     def hoop_target(self) -> np.ndarray:
@@ -100,7 +214,7 @@ class HoopDetection:
         return self.hoop_target_geom_xy
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "conf": round(float(self.conf), 4),
             "bbox_xyxy": [round(float(v), 2) for v in self.bbox_xyxy],
             "corners_xy": {
@@ -119,6 +233,9 @@ class HoopDetection:
                 [round(float(v), 4) for v in self.kpt_conf] if self.kpt_conf is not None else None
             ),
         }
+        if self.track_id is not None:
+            out["track_id"] = int(self.track_id)
+        return out
 
 
 class HoopDetector:
@@ -128,15 +245,19 @@ class HoopDetector:
         self,
         weights: str | Path | None = None,
         device: str = "auto",
-        conf: float = 0.50,
+        conf: float = 0.60,
         imgsz: int = 640,
         offset_ratio: float = DEFAULT_OFFSET_RATIO,
+        min_kpt_conf: float = 0.35,
+        validate_geometry: bool = True,
     ) -> None:
         self.weights_path = resolve_default_weights(weights)
         self.device = select_device(device)
         self.conf = conf
         self.imgsz = imgsz
         self.offset_ratio = offset_ratio
+        self.min_kpt_conf = min_kpt_conf
+        self.validate_geometry = validate_geometry
         self.model = YOLO(str(self.weights_path))
 
     def detect(
@@ -144,10 +265,12 @@ class HoopDetector:
         frame_bgr: np.ndarray,
         conf: float | None = None,
         offset_ratio: float | None = None,
+        validate_geometry: bool | None = None,
     ) -> list[HoopDetection]:
         """Run inference on a single BGR OpenCV frame and return detected backboards/hoops."""
         use_conf = self.conf if conf is None else conf
         use_offset = self.offset_ratio if offset_ratio is None else offset_ratio
+        use_validate = self.validate_geometry if validate_geometry is None else validate_geometry
 
         results = self.model.predict(
             source=frame_bgr,
@@ -156,10 +279,21 @@ class HoopDetector:
             device=self.device,
             verbose=False,
         )
-        return self._parse_result(results[0], use_offset)
+        return self._parse_result(
+            results[0],
+            use_offset,
+            min_kpt_conf=self.min_kpt_conf,
+            validate_geometry=use_validate,
+        )
 
     @staticmethod
-    def _parse_result(res: Any, offset_ratio: float) -> list[HoopDetection]:
+    def _parse_result(
+        res: Any,
+        offset_ratio: float,
+        *,
+        min_kpt_conf: float = 0.35,
+        validate_geometry: bool = True,
+    ) -> list[HoopDetection]:
         dets: list[HoopDetection] = []
         if res.boxes is None or res.keypoints is None or len(res.boxes) == 0:
             return dets
@@ -171,17 +305,31 @@ class HoopDetector:
 
         for i in range(len(boxes_xyxy)):
             pts = kpts_xy[i]
-            corners = pts[:4]
+            if len(pts) < 4:
+                continue
+            raw_corners = pts[:4]
+            kc = kpts_conf[i] if kpts_conf is not None else None
+            corners = order_quad_corners(raw_corners) if validate_geometry else raw_corners.astype(np.float64)
             hoop_geom = compute_hoop_from_corners(corners, offset_ratio=offset_ratio)
-            hoop_pred = pts[4] if len(pts) >= 5 else hoop_geom
+            hoop_pred = pts[4].astype(np.float64) if len(pts) >= 5 else hoop_geom
+
+            if validate_geometry and not validate_backboard_quad(
+                corners,
+                boxes_xyxy[i],
+                hoop_pred_xy=hoop_pred,
+                kpt_conf=kc,
+                min_kpt_conf=min_kpt_conf,
+            ):
+                continue
+
             dets.append(
                 HoopDetection(
                     conf=float(confs[i]),
-                    bbox_xyxy=boxes_xyxy[i],
+                    bbox_xyxy=boxes_xyxy[i].astype(np.float64),
                     corners_xy=corners,
                     hoop_target_pred_xy=hoop_pred,
                     hoop_target_geom_xy=hoop_geom,
-                    kpt_conf=kpts_conf[i] if kpts_conf is not None else None,
+                    kpt_conf=kc.astype(np.float64) if kc is not None else None,
                 )
             )
         return dets
@@ -200,9 +348,14 @@ def draw_detections(
     for det in detections:
         x1, y1, x2, y2 = det.bbox_xyxy.astype(int)
         cv2.rectangle(out, (x1, y1), (x2, y2), (180, 180, 180), 1)
+        label = (
+            f"backboard #{det.track_id} {det.conf:.2f}"
+            if det.track_id is not None
+            else f"backboard {det.conf:.2f}"
+        )
         cv2.putText(
             out,
-            f"backboard {det.conf:.2f}",
+            label,
             (x1, max(18, y1 - 6)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,

@@ -9,31 +9,21 @@ from pathlib import Path
 
 import cv2
 
+from .camera import (
+    CameraInfo,
+    format_camera_list,
+    list_cameras,
+    open_video_capture,
+    rank_cameras,
+    resolve_camera_source,
+)
 from .detector import (
     DEFAULT_OFFSET_RATIO,
     HoopDetector,
     describe_device,
     draw_detections,
 )
-
-
-def _open_capture(source: str, width: int, height: int) -> cv2.VideoCapture:
-    """Open a webcam index (with AVFoundation on macOS) or video file / RTSP URL."""
-    is_camera_idx = source.isdigit()
-    if is_camera_idx:
-        idx = int(source)
-        if platform.system() == "Darwin":
-            cap = cv2.VideoCapture(idx, cv2.CAP_AVFOUNDATION)
-            if not cap.isOpened():
-                cap = cv2.VideoCapture(idx)
-        else:
-            cap = cv2.VideoCapture(idx)
-        if width > 0:
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        if height > 0:
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-        return cap
-    return cv2.VideoCapture(source)
+from .tracker import HoopTracker
 
 
 def main() -> None:
@@ -43,8 +33,29 @@ def main() -> None:
     parser.add_argument(
         "--source",
         type=str,
-        default="0",
-        help="Camera index (e.g. '0', '1') or path/URL to video/RTSP stream (default: '0')",
+        default="auto",
+        help=(
+            "Camera selection: 'auto' (prefers built-in/physical camera, skips iPhone Continuity & OBS), "
+            "explicit index (e.g. '0', '1'), or video/RTSP path (default: 'auto')"
+        ),
+    )
+    parser.add_argument(
+        "--camera-name",
+        type=str,
+        default=None,
+        help="Select camera by case-insensitive name substring (e.g. 'FaceTime', 'MacBook', 'USB')",
+    )
+    parser.add_argument(
+        "--prefer",
+        type=str,
+        choices=("builtin", "external"),
+        default="builtin",
+        help="Auto-selection priority between built-in and external USB cameras (default: builtin)",
+    )
+    parser.add_argument(
+        "--list-cameras",
+        action="store_true",
+        help="List all detected cameras with index and type (builtin/external/continuity/virtual), then exit",
     )
     parser.add_argument(
         "--weights",
@@ -58,13 +69,36 @@ def main() -> None:
         default="auto",
         help="Inference device: 'auto' (CUDA -> MPS -> CPU), '0', 'mps', or 'cpu'",
     )
-    parser.add_argument("--conf", type=float, default=0.50, help="Detection confidence threshold")
+    parser.add_argument("--conf", type=float, default=0.60, help="Detection confidence threshold")
+    parser.add_argument(
+        "--min-kpt-conf",
+        type=float,
+        default=0.35,
+        help="Minimum corner keypoint confidence required to accept a backboard detection",
+    )
     parser.add_argument("--imgsz", type=int, default=640, help="Inference image size")
     parser.add_argument(
         "--offset-ratio",
         type=float,
         default=DEFAULT_OFFSET_RATIO,
         help="Initial upward offset ratio from backboard bottom center (adjustable live with +/-)",
+    )
+    parser.add_argument(
+        "--no-smooth",
+        action="store_true",
+        help="Disable multi-frame confirmation & One-Euro corner smoothing",
+    )
+    parser.add_argument(
+        "--min-hits",
+        type=int,
+        default=3,
+        help="Consecutive frames required to confirm a target before displaying (default: 3)",
+    )
+    parser.add_argument(
+        "--max-missed",
+        type=int,
+        default=4,
+        help="Dropped frames tolerated before clearing a confirmed target (default: 4)",
     )
     parser.add_argument("--width", type=int, default=1280, help="Requested webcam width (0=default)")
     parser.add_argument("--height", type=int, default=720, help="Requested webcam height (0=default)")
@@ -82,27 +116,58 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.list_cameras:
+        cams = list_cameras()
+        print("[rimsight-live] Detected cameras:")
+        print(format_camera_list(cams))
+        return
+
+    resolved_source, cam_info, all_cameras = resolve_camera_source(
+        args.source,
+        camera_name=args.camera_name,
+        prefer=args.prefer,
+    )
+    is_camera_stream = isinstance(resolved_source, int)
+
     detector = HoopDetector(
         weights=args.weights,
         device=args.device,
         conf=args.conf,
         imgsz=args.imgsz,
         offset_ratio=args.offset_ratio,
+        min_kpt_conf=args.min_kpt_conf,
     )
+    tracker = HoopTracker(min_hits=args.min_hits, max_missed=args.max_missed)
+
     dev_label = describe_device(detector.device)
+    cam_label = cam_info.label() if cam_info is not None else str(resolved_source)
     print(f"[rimsight-live] weights : {detector.weights_path}")
     print(f"[rimsight-live] device  : {dev_label}")
-    print(f"[rimsight-live] source  : {args.source}")
+    print(f"[rimsight-live] source  : {cam_label}")
+    if is_camera_stream and all_cameras:
+        print("[rimsight-live] cameras :")
+        print(format_camera_list(all_cameras))
+        if cam_info is not None and cam_info.kind in ("continuity", "virtual"):
+            print(
+                f"[rimsight-live] warning : Selected a {cam_info.kind} camera ({cam_info.name}). "
+                "Use --camera-name <name> or --source <index> to pick a different device."
+            )
 
-    cap = _open_capture(args.source, args.width, args.height)
+    cap = open_video_capture(resolved_source, args.width, args.height)
     if not cap.isOpened():
         hint = ""
-        if platform.system() == "Darwin" and args.source.isdigit():
+        if platform.system() == "Darwin" and is_camera_stream:
             hint = (
                 "\nmacOS tip: Ensure Camera permission is enabled for Terminal / iTerm / IDE in "
-                "System Settings -> Privacy & Security -> Camera, or try --source 1."
+                "System Settings -> Privacy & Security -> Camera.\n"
+                "Run `uv run rimsight-live --list-cameras` to inspect available devices."
             )
-        raise RuntimeError(f"Failed to open video source '{args.source}'.{hint}")
+        raise RuntimeError(f"Failed to open video source '{cam_label}'.{hint}")
+
+    # Candidate physical cameras for live 'c' hotkey cycling
+    cycle_cameras: list[CameraInfo] = rank_cameras(all_cameras, prefer=args.prefer)
+    if not cycle_cameras and all_cameras:
+        cycle_cameras = list(all_cameras)
 
     writer = None
     if args.save_video:
@@ -116,12 +181,16 @@ def main() -> None:
 
     offset_ratio = args.offset_ratio
     mirror = args.mirror
+    smooth_enabled = not args.no_smooth
     paused = False
     smooth_fps = 0.0
-    win_name = "RimSight (YOLO26-Pose) | q:quit +/-:offset m:mirror s:snap space:pause"
+    win_name = "RimSight (YOLO26-Pose) | q:quit +/-:offset t:smooth c:cam m:mirror s:snap space:pause"
 
     if not args.no_show:
-        print("[rimsight-live] Controls: [q/ESC] quit | [+/-] adjust offset | [m] mirror | [s] snapshot | [space] pause")
+        print(
+            "[rimsight-live] Controls: [q/ESC] quit | [+/-] offset | [t] toggle smooth | "
+            "[c] switch camera | [m] mirror | [s] snapshot | [space] pause"
+        )
 
     last_vis = None
     try:
@@ -130,28 +199,38 @@ def main() -> None:
                 t0 = time.perf_counter()
                 ok, frame = cap.read()
                 if not ok:
-                    if args.source.isdigit():
+                    if is_camera_stream:
                         continue
                     break
 
                 if mirror:
                     frame = cv2.flip(frame, 1)
 
-                dets = detector.detect(frame, offset_ratio=offset_ratio)
+                raw_dets = detector.detect(frame, offset_ratio=offset_ratio)
+                dets = (
+                    tracker.update(raw_dets, offset_ratio=offset_ratio, timestamp=t0)
+                    if smooth_enabled
+                    else raw_dets
+                )
                 vis = draw_detections(frame, dets)
 
                 dt = max(time.perf_counter() - t0, 1e-6)
                 inst_fps = 1.0 / dt
                 smooth_fps = inst_fps if smooth_fps == 0.0 else 0.85 * smooth_fps + 0.15 * inst_fps
 
-                hud = f"FPS: {smooth_fps:5.1f} | {dev_label} | offset: {offset_ratio:.2f} | hoops: {len(dets)}"
-                cv2.rectangle(vis, (8, 8), (min(vis.shape[1] - 8, 640), 38), (20, 20, 20), -1)
+                smooth_tag = "ON" if smooth_enabled else "RAW"
+                short_cam = cam_info.name[:22] if cam_info is not None else str(resolved_source)[:22]
+                hud = (
+                    f"FPS: {smooth_fps:4.1f} | {short_cam} | smooth: {smooth_tag} | "
+                    f"off: {offset_ratio:.2f} | hoops: {len(dets)}"
+                )
+                cv2.rectangle(vis, (8, 8), (min(vis.shape[1] - 8, 760), 38), (20, 20, 20), -1)
                 cv2.putText(
                     vis,
                     hud,
                     (16, 29),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.58,
+                    0.55,
                     (0, 255, 180),
                     2,
                     cv2.LINE_AA,
@@ -181,8 +260,30 @@ def main() -> None:
                 offset_ratio = min(0.80, round(offset_ratio + 0.02, 2))
             elif key in (ord("-"), ord("_")):
                 offset_ratio = max(0.00, round(offset_ratio - 0.02, 2))
+            elif key == ord("t"):
+                smooth_enabled = not smooth_enabled
+                tracker.reset()
+                print(f"[rimsight-live] Temporal smoothing: {'ON' if smooth_enabled else 'OFF (RAW)'}")
+            elif key == ord("c") and is_camera_stream and len(cycle_cameras) > 1:
+                cur_idx = next(
+                    (i for i, c in enumerate(cycle_cameras) if c.index == resolved_source),
+                    -1,
+                )
+                next_cam = cycle_cameras[(cur_idx + 1) % len(cycle_cameras)]
+                new_cap = open_video_capture(next_cam.index, args.width, args.height)
+                if new_cap.isOpened():
+                    cap.release()
+                    cap = new_cap
+                    resolved_source = next_cam.index
+                    cam_info = next_cam
+                    tracker.reset()
+                    print(f"[rimsight-live] Switched camera -> {next_cam.label()}")
+                else:
+                    new_cap.release()
+                    print(f"[rimsight-live] Failed to open {next_cam.label()}")
             elif key == ord("m"):
                 mirror = not mirror
+                tracker.reset()
             elif key == ord(" "):
                 paused = not paused
             elif key == ord("s") and last_vis is not None:

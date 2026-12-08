@@ -1,4 +1,11 @@
-"""Convert Roboflow Backboard-Segmentation polygon dataset into a YOLO26-Pose dataset."""
+"""Convert Roboflow Backboard-Segmentation polygon dataset into a YOLO26-Pose dataset.
+
+Includes:
+- Un-rotating Roboflow 90-degree augmented copies & deduplicating noisy duplicates
+- 16:9 landscape aspect-ratio & zoomed-out multi-scale positive variants for real webcams
+- Real background negative images (--bg-dir) and synthetic hard-negative rectangular distractors
+- Tight rigid-corner OKS sigmas (kpt_oks_sigmas) for sharp corner regression
+"""
 
 from __future__ import annotations
 
@@ -22,6 +29,10 @@ ROTATED_TRAIN_INDICES = {
     66, 74, 78, 81, 83, 85, 86, 89, 94, 97, 98, 101, 102, 104, 107, 108, 111,
     114, 118, 121, 123,
 }
+
+# Rigid corner sigmas (much tighter than Ultralytics' default 1/5 = 0.20 fallback)
+DEFAULT_KPT_OKS_SIGMAS = [0.05, 0.05, 0.05, 0.05, 0.06]
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def load_polygons(label_path: str) -> list[tuple[int, np.ndarray]]:
@@ -138,16 +149,174 @@ def format_pose_line(cls_id: int, quad: np.ndarray, hoop_pt: np.ndarray) -> str:
     return " ".join(vals)
 
 
+def _write_sample(
+    out_img_dir: Path,
+    out_lbl_dir: Path,
+    name: str,
+    im: np.ndarray,
+    objs: list[tuple[int, np.ndarray]],
+    offset_ratio: float,
+) -> int:
+    cv2.imwrite(str(out_img_dir / f"{name}.jpg"), im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    lines = []
+    for cls_id, quad in objs:
+        q = np.clip(quad, 0.0, 1.0)
+        hoop_pt = np.clip(compute_hoop_from_corners(q, offset_ratio=offset_ratio), 0.0, 1.0)
+        lines.append(format_pose_line(cls_id, q, hoop_pt))
+    with open(out_lbl_dir / f"{name}.txt", "w", encoding="utf-8") as fp:
+        fp.write("\n".join(lines) + ("\n" if lines else ""))
+    return len(lines)
+
+
+def _make_zoomed_169_variant(
+    im: np.ndarray,
+    quads: list[tuple[int, np.ndarray]],
+    rng: np.random.Generator,
+    out_w: int = 896,
+    out_h: int = 504,
+) -> tuple[np.ndarray, list[tuple[int, np.ndarray]]]:
+    """Place a realistically scaled image inside a 16:9 frame with softly blurred reflected borders."""
+    scale = float(rng.uniform(0.50, 0.80))
+    # Restore more natural landscape aspect ratio (1.15x - 1.50x wider than square)
+    aspect_stretch = float(rng.uniform(1.15, 1.50))
+    ph = int(round(out_h * scale))
+    pw = min(int(round(ph * aspect_stretch)), out_w - 24)
+    ph = max(64, min(ph, out_h - 24))
+
+    resized = cv2.resize(im, (pw, ph), interpolation=cv2.INTER_LINEAR)
+    ox = int(rng.integers(12, max(13, out_w - pw - 11)))
+    oy = int(rng.integers(12, max(13, out_h - ph - 11)))
+
+    # Smooth reflected & blurred extended border so there is no artificial hard seam
+    top, bottom = oy, out_h - ph - oy
+    left, right = ox, out_w - pw - ox
+    padded = cv2.copyMakeBorder(resized, top, bottom, left, right, cv2.BORDER_REFLECT_101)
+    blurred_bg = cv2.GaussianBlur(padded, (0, 0), sigmaX=16.0, sigmaY=16.0)
+
+    mask = np.zeros((out_h, out_w), dtype=np.float32)
+    mask[oy : oy + ph, ox : ox + pw] = 1.0
+    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=5.0, sigmaY=5.0)[..., None]
+    blended = np.clip(padded.astype(np.float32) * mask + blurred_bg.astype(np.float32) * (1.0 - mask), 0, 255).astype(np.uint8)
+
+    new_quads: list[tuple[int, np.ndarray]] = []
+    for cls_id, quad in quads:
+        q = quad.copy()
+        q[:, 0] = (ox + q[:, 0] * pw) / float(out_w)
+        q[:, 1] = (oy + q[:, 1] * ph) / float(out_h)
+        new_quads.append((cls_id, np.clip(q, 0.0, 1.0)))
+    return blended, new_quads
+
+
+def _generate_hard_negative_rect(rng: np.random.Generator, idx: int) -> np.ndarray:
+    """Synthesize indoor/outdoor rectangular non-backboard distractors (whiteboards, screens, windows, doors)."""
+    w, h = (896, 504) if idx % 2 == 0 else (640, 640)
+
+    # Smooth lighting gradient background (wall / room / sky-gray)
+    c0 = rng.integers(45, 225, size=3).astype(np.float32)
+    c1 = np.clip(c0 + rng.integers(-55, 55, size=3), 20, 245).astype(np.float32)
+    gx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :, None]
+    gy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
+    alpha = 0.5 * gx + 0.5 * gy
+    img = np.clip(c0 * (1.0 - alpha) + c1 * alpha, 0, 255).astype(np.uint8)
+
+    # Optional architectural grid / wall panels / blinds
+    if rng.random() < 0.5:
+        step = int(rng.integers(32, 96))
+        line_col = tuple(int(v) for v in np.clip(c0 - 25, 0, 255))
+        for x in range(0, w, step):
+            cv2.line(img, (x, 0), (x, h), line_col, 1)
+        for y in range(0, h, step):
+            cv2.line(img, (0, y), (w, y), line_col, 1)
+
+    # Draw 1 to 3 perspective-warped framed rectangles (whiteboard, monitor, window, poster)
+    n_rects = int(rng.integers(1, 4))
+    for _ in range(n_rects):
+        rw = float(rng.uniform(0.18, 0.62) * w)
+        rh = float(rng.uniform(0.16, 0.58) * h)
+        cx = float(rng.uniform(0.20, 0.80) * w)
+        cy = float(rng.uniform(0.20, 0.80) * h)
+
+        src = np.array(
+            [[0, 0], [rw, 0], [rw, rh], [0, rh]],
+            dtype=np.float32,
+        )
+        jitter = rng.uniform(-0.08, 0.08, size=(4, 2)).astype(np.float32) * np.array([rw, rh], np.float32)
+        dst = np.array(
+            [
+                [cx - rw / 2, cy - rh / 2],
+                [cx + rw / 2, cy - rh / 2],
+                [cx + rw / 2, cy + rh / 2],
+                [cx - rw / 2, cy + rh / 2],
+            ],
+            dtype=np.float32,
+        ) + jitter
+
+        patch_w, patch_h = max(32, int(rw)), max(32, int(rh))
+        # Whiteboard / light panel / dark monitor / window glass
+        style = int(rng.integers(0, 4))
+        if style == 0:  # Whiteboard with dark aluminum border
+            fill = tuple(int(v) for v in rng.integers(215, 252, size=3))
+            border = tuple(int(v) for v in rng.integers(15, 70, size=3))
+        elif style == 1:  # Monitor / TV screen with bezel
+            fill = tuple(int(v) for v in rng.integers(25, 95, size=3))
+            border = tuple(int(v) for v in rng.integers(5, 35, size=3))
+        elif style == 2:  # Window with mullions
+            fill = tuple(int(v) for v in rng.integers(160, 235, size=3))
+            border = tuple(int(v) for v in rng.integers(40, 120, size=3))
+        else:  # Poster / framed picture
+            fill = tuple(int(v) for v in rng.integers(100, 240, size=3))
+            border = tuple(int(v) for v in rng.integers(10, 90, size=3))
+
+        patch = np.full((patch_h, patch_w, 3), fill, dtype=np.uint8)
+        bw_px = max(3, int(rng.uniform(0.02, 0.07) * min(patch_w, patch_h)))
+        cv2.rectangle(patch, (0, 0), (patch_w - 1, patch_h - 1), border, bw_px)
+
+        # Optionally draw inner rectangle / text lines / window panes (strongest false-positive mimic!)
+        if rng.random() < 0.65:
+            ix1 = int(patch_w * rng.uniform(0.18, 0.35))
+            ix2 = int(patch_w * rng.uniform(0.65, 0.82))
+            iy1 = int(patch_h * rng.uniform(0.20, 0.45))
+            iy2 = int(patch_h * rng.uniform(0.65, 0.88))
+            inner_col = tuple(int(v) for v in rng.integers(10, 110, size=3))
+            cv2.rectangle(patch, (ix1, iy1), (ix2, iy2), inner_col, max(2, bw_px // 2))
+        if style == 2:
+            cv2.line(patch, (patch_w // 2, 0), (patch_w // 2, patch_h), border, max(2, bw_px // 2))
+            cv2.line(patch, (0, patch_h // 2), (patch_w, patch_h // 2), border, max(2, bw_px // 2))
+
+        M = cv2.getPerspectiveTransform(
+            np.array([[0, 0], [patch_w - 1, 0], [patch_w - 1, patch_h - 1], [0, patch_h - 1]], np.float32),
+            dst,
+        )
+        warped = cv2.warpPerspective(patch, M, (w, h))
+        mask = cv2.warpPerspective(np.full((patch_h, patch_w), 255, np.uint8), M, (w, h))
+        img = np.where(mask[..., None] > 127, warped, img)
+
+    # Mild sensor noise + slight blur for realism
+    noise = rng.normal(0.0, float(rng.uniform(2.0, 9.0)), size=img.shape)
+    img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    if rng.random() < 0.4:
+        img = cv2.GaussianBlur(img, (3, 3), 0.7)
+    return img
+
+
 def convert_dataset(
     src_dir: Path,
     dst_dir: Path,
     offset_ratio: float = DEFAULT_OFFSET_RATIO,
     unrotate_train: bool = True,
+    dedup_train: bool = True,
+    aspect_aug: bool = True,
+    bg_dir: Path | None = None,
+    max_bg: int = 60,
+    hard_negatives: int = 30,
+    seed: int = 42,
 ) -> None:
     if dst_dir.exists():
         shutil.rmtree(dst_dir)
 
-    stats = {}
+    rng = np.random.default_rng(seed)
+    stats: dict[str, dict[str, int]] = {}
+
     for split in ("train", "valid", "test"):
         split_img_dir = src_dir / split / "images"
         if not split_img_dir.exists():
@@ -159,12 +328,27 @@ def convert_dataset(
         out_lbl_dir.mkdir(parents=True, exist_ok=True)
 
         rot_map = detect_train_rotations(src_imgs) if (split == "train" and unrotate_train) else {}
+
+        # Deduplicate Roboflow 2x sibling copies in train, preferring upright (unrotated) sibling
+        selected_imgs = src_imgs
+        if split == "train" and dedup_train:
+            by_prefix: dict[str, list[str]] = {}
+            for p in src_imgs:
+                prefix = Path(p).name.split(".rf.")[0]
+                by_prefix.setdefault(prefix, []).append(p)
+            deduped: list[str] = []
+            for prefix, paths in by_prefix.items():
+                upright = [p for p in paths if p not in rot_map]
+                deduped.append(upright[0] if upright else paths[0])
+            selected_imgs = deduped
+
+        n_images = 0
         n_objs = 0
         n_unrot = 0
+        n_neg = 0
 
-        for img_path in src_imgs:
+        for img_path in selected_imgs:
             stem = Path(img_path).stem
-            ext = Path(img_path).suffix
             lbl_path = str(src_dir / split / "labels" / f"{stem}.txt")
             objs = load_polygons(lbl_path)
 
@@ -182,23 +366,56 @@ def convert_dataset(
                 objs = [(c, rot_cw_pts(pts)) for c, pts in objs]
                 n_unrot += 1
 
-            out_img_path = out_img_dir / f"{stem}{ext}"
-            if rot is not None:
-                cv2.imwrite(str(out_img_path), im, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            else:
-                shutil.copy2(img_path, out_img_path)
+            ordered_objs = [(cls_id, polygon_to_ordered_quad(pts)) for cls_id, pts in objs]
 
-            lines = []
-            for cls_id, pts in objs:
-                quad = polygon_to_ordered_quad(pts)
-                hoop_pt = np.clip(compute_hoop_from_corners(quad, offset_ratio=offset_ratio), 0.0, 1.0)
-                lines.append(format_pose_line(cls_id, quad, hoop_pt))
-                n_objs += 1
+            # 1. Base upright sample
+            n_objs += _write_sample(out_img_dir, out_lbl_dir, stem, im, ordered_objs, offset_ratio)
+            n_images += 1
 
-            with open(out_lbl_dir / f"{stem}.txt", "w", encoding="utf-8") as fp:
-                fp.write("\n".join(lines) + ("\n" if lines else ""))
+            # 2. Train-only realistic 16:9 aspect-ratio & multi-scale zoom-out variants
+            if split == "train" and aspect_aug and ordered_objs:
+                wide_im = cv2.resize(im, (896, 504), interpolation=cv2.INTER_LINEAR)
+                n_objs += _write_sample(
+                    out_img_dir, out_lbl_dir, f"{stem}__wide169", wide_im, ordered_objs, offset_ratio
+                )
+                n_images += 1
 
-        stats[split] = {"images": len(src_imgs), "objects": n_objs, "unrotated": n_unrot}
+                zoom_im, zoom_objs = _make_zoomed_169_variant(im, ordered_objs, rng)
+                n_objs += _write_sample(
+                    out_img_dir, out_lbl_dir, f"{stem}__zoom169", zoom_im, zoom_objs, offset_ratio
+                )
+                n_images += 1
+
+        # 3. Real background negative images + synthetic hard-negative rectangular distractors
+        if split == "train":
+            if bg_dir is not None and bg_dir.exists():
+                bg_imgs = sorted(
+                    p for p in bg_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+                )
+                for idx, bg_p in enumerate(bg_imgs[: max(0, max_bg)]):
+                    bg_im = cv2.imread(str(bg_p))
+                    if bg_im is None:
+                        continue
+                    out_name = f"bg_{idx:04d}_{bg_p.stem}"
+                    cv2.imwrite(str(out_img_dir / f"{out_name}.jpg"), bg_im, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                    (out_lbl_dir / f"{out_name}.txt").write_text("", encoding="utf-8")
+                    n_images += 1
+                    n_neg += 1
+
+            for idx in range(max(0, hard_negatives)):
+                hn_im = _generate_hard_negative_rect(rng, idx)
+                out_name = f"hardneg_{idx:04d}"
+                cv2.imwrite(str(out_img_dir / f"{out_name}.jpg"), hn_im, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                (out_lbl_dir / f"{out_name}.txt").write_text("", encoding="utf-8")
+                n_images += 1
+                n_neg += 1
+
+        stats[split] = {
+            "images": n_images,
+            "objects": n_objs,
+            "negatives": n_neg,
+            "unrotated": n_unrot,
+        }
 
     data_yaml = {
         "path": str(dst_dir.resolve()),
@@ -208,6 +425,7 @@ def convert_dataset(
         "nc": 1,
         "names": {0: "backboard"},
         "kpt_shape": [5, 3],
+        "kpt_oks_sigmas": DEFAULT_KPT_OKS_SIGMAS,
         "flip_idx": [1, 0, 3, 2, 4],
         "keypoint_names": ["top_left", "top_right", "bottom_right", "bottom_left", "hoop_target"],
         "hoop_offset_ratio": offset_ratio,
@@ -218,8 +436,8 @@ def convert_dataset(
     print("[rimsight-prepare] Conversion complete!")
     for split, info in stats.items():
         print(
-            f"  {split:5s}: {info['images']} images, {info['objects']} backboards, "
-            f"{info['unrotated']} unrotated"
+            f"  {split:5s}: {info['images']} images ({info['negatives']} negatives), "
+            f"{info['objects']} backboards, {info['unrotated']} unrotated"
         )
     print(f"  data.yaml: {dst_dir / 'data.yaml'}")
 
@@ -249,8 +467,46 @@ def main() -> None:
         action="store_true",
         help="Disable un-rotating the 90-degree rotated training copies",
     )
+    parser.add_argument(
+        "--no-dedup",
+        action="store_true",
+        help="Keep duplicate Roboflow sibling copies in train",
+    )
+    parser.add_argument(
+        "--no-aspect-aug",
+        action="store_true",
+        help="Disable 16:9 landscape & zoomed-out positive variants",
+    )
+    parser.add_argument(
+        "--bg-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of real background/negative images (no hoops) to add with empty labels",
+    )
+    parser.add_argument(
+        "--max-bg",
+        type=int,
+        default=60,
+        help="Maximum real background negative images to include from --bg-dir (default: 60)",
+    )
+    parser.add_argument(
+        "--hard-negatives",
+        type=int,
+        default=30,
+        help="Number of synthetic rectangular distractor negative images to generate (default: 30)",
+    )
     args = parser.parse_args()
-    convert_dataset(args.src, args.dst, args.offset_ratio, unrotate_train=not args.no_unrotate)
+    convert_dataset(
+        args.src,
+        args.dst,
+        args.offset_ratio,
+        unrotate_train=not args.no_unrotate,
+        dedup_train=not args.no_dedup,
+        aspect_aug=not args.no_aspect_aug,
+        bg_dir=args.bg_dir,
+        max_bg=args.max_bg,
+        hard_negatives=args.hard_negatives,
+    )
 
 
 if __name__ == "__main__":
