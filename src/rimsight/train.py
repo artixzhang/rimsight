@@ -41,13 +41,13 @@ def main() -> None:
         help="Early stopping patience (0 disables early stopping so close_mosaic finishes cleanly)",
     )
     parser.add_argument("--project", type=str, default="runs/pose", help="Output project directory")
-    parser.add_argument("--name", type=str, default="yolo26s_hoop_pose", help="Run name")
+    parser.add_argument("--name", type=str, default="rimsight_yolo26s_pose", help="Run name")
     args = parser.parse_args()
 
     device = select_device(args.device)
-    print(f"[hoop-train] model  : {args.model}")
-    print(f"[hoop-train] data   : {args.data}")
-    print(f"[hoop-train] device : {describe_device(device)}")
+    print(f"[rimsight-train] model  : {args.model}")
+    print(f"[rimsight-train] data   : {args.data}")
+    print(f"[rimsight-train] device : {describe_device(device)}")
 
     model = YOLO(args.model)
     results = model.train(
@@ -84,8 +84,8 @@ def main() -> None:
     )
 
     save_dir = Path(results.save_dir)
-    print(f"\n[hoop-train] Done! Checkpoints saved under: {save_dir / 'weights'}")
-    print(f"  Tip: copy {save_dir / 'weights' / 'last.pt'} -> weights/yolo26s-hoop-pose.pt to update default weights.")
+    print(f"\n[rimsight-train] Done! Checkpoints saved under: {save_dir / 'weights'}")
+    print(f"  Tip: copy {save_dir / 'weights' / 'last.pt'} -> weights/rimsight-yolo26s-pose.pt to update default weights.")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hoop-recognition"
+name = "rimsight"
 version = "0.1.0"
-description = "YOLO26-Pose basketball backboard & hoop target keypoint detector for shooting tasks (Linux CUDA / macOS MPS / CPU)"
+description = "RimSight: YOLO26-Pose basketball backboard & hoop target detector for shooting tasks (Linux CUDA / macOS MPS / CPU)"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
@@ -17,21 +17,21 @@ dependencies = [
 ]
 
 [project.scripts]
-hoop-live = "hoop_recognition.live:main"
-hoop-predict = "hoop_recognition.predict:main"
-hoop-prepare = "hoop_recognition.prepare:main"
-hoop-train = "hoop_recognition.train:main"
+rimsight-live = "rimsight.live:main"
+rimsight-predict = "rimsight.predict:main"
+rimsight-prepare = "rimsight.prepare:main"
+rimsight-train = "rimsight.train:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hoop_recognition"]
+packages = ["src/rimsight"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"weights/yolo26s-hoop-pose.pt" = "hoop_recognition/assets/yolo26s-hoop-pose.pt"
+"weights/rimsight-yolo26s-pose.pt" = "rimsight/assets/rimsight-yolo26s-pose.pt"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "src/hoop_recognition",
-    "weights/yolo26s-hoop-pose.pt",
+    "src/rimsight",
+    "weights/rimsight-yolo26s-pose.pt",
     "README.md",
     "pyproject.toml",
     ".python-version",

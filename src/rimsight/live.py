@@ -50,7 +50,7 @@ def main() -> None:
         "--weights",
         type=str,
         default=None,
-        help="Path to fine-tuned YOLO26-Pose weights (defaults to bundled yolo26s-hoop-pose.pt)",
+        help="Path to fine-tuned YOLO26-Pose weights (defaults to bundled rimsight-yolo26s-pose.pt)",
     )
     parser.add_argument(
         "--device",
@@ -90,9 +90,9 @@ def main() -> None:
         offset_ratio=args.offset_ratio,
     )
     dev_label = describe_device(detector.device)
-    print(f"[hoop-live] weights : {detector.weights_path}")
-    print(f"[hoop-live] device  : {dev_label}")
-    print(f"[hoop-live] source  : {args.source}")
+    print(f"[rimsight-live] weights : {detector.weights_path}")
+    print(f"[rimsight-live] device  : {dev_label}")
+    print(f"[rimsight-live] source  : {args.source}")
 
     cap = _open_capture(args.source, args.width, args.height)
     if not cap.isOpened():
@@ -118,10 +118,10 @@ def main() -> None:
     mirror = args.mirror
     paused = False
     smooth_fps = 0.0
-    win_name = "Hoop Recognition (YOLO26-Pose) | q:quit +/-:offset m:mirror s:snap space:pause"
+    win_name = "RimSight (YOLO26-Pose) | q:quit +/-:offset m:mirror s:snap space:pause"
 
     if not args.no_show:
-        print("[hoop-live] Controls: [q/ESC] quit | [+/-] adjust offset | [m] mirror | [s] snapshot | [space] pause")
+        print("[rimsight-live] Controls: [q/ESC] quit | [+/-] adjust offset | [m] mirror | [s] snapshot | [space] pause")
 
     last_vis = None
     try:
@@ -166,7 +166,7 @@ def main() -> None:
                         f"({d.hoop_target[0]:.1f}, {d.hoop_target[1]:.1f}, conf={d.conf:.2f})"
                         for d in dets
                     ]
-                    print(f"[hoop-live] FPS={smooth_fps:.1f} targets={', '.join(coords)}")
+                    print(f"[rimsight-live] FPS={smooth_fps:.1f} targets={', '.join(coords)}")
 
             if args.no_show:
                 continue
@@ -188,9 +188,9 @@ def main() -> None:
             elif key == ord("s") and last_vis is not None:
                 snap_dir = Path("snapshots")
                 snap_dir.mkdir(exist_ok=True)
-                snap_path = snap_dir / f"hoop_{int(time.time())}.jpg"
+                snap_path = snap_dir / f"rimsight_{int(time.time())}.jpg"
                 cv2.imwrite(str(snap_path), last_vis)
-                print(f"[hoop-live] Saved snapshot: {snap_path}")
+                print(f"[rimsight-live] Saved snapshot: {snap_path}")
     finally:
         cap.release()
         if writer is not None:

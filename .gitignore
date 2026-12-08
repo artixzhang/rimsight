@@ -8,7 +8,7 @@ runs/
 snapshots/
 
 # Base pretrained weights (auto-downloaded by ultralytics when training)
-# Note: fine-tuned weights/yolo26s-hoop-pose.pt IS tracked for out-of-the-box inference.
+# Note: fine-tuned weights/rimsight-yolo26s-pose.pt IS tracked for out-of-the-box inference.
 weights/yolo26n-pose.pt
 weights/yolo26s-pose.pt
 weights/yolo26m-pose.pt

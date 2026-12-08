@@ -1,10 +1,12 @@
-"""Hoop Recognition: YOLO26-Pose backboard corners & hoop target detector."""
+"""RimSight: YOLO26-Pose basketball backboard corners & hoop target detector."""
 
 from .detector import (
     CORNER_NAMES,
     DEFAULT_OFFSET_RATIO,
     HoopDetection,
     HoopDetector,
+    RimDetection,
+    RimSightDetector,
     compute_hoop_from_corners,
     draw_detections,
     resolve_default_weights,
@@ -14,6 +16,8 @@ from .detector import (
 __all__ = [
     "CORNER_NAMES",
     "DEFAULT_OFFSET_RATIO",
+    "RimDetection",
+    "RimSightDetector",
     "HoopDetection",
     "HoopDetector",
     "compute_hoop_from_corners",

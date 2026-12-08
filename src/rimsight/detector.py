@@ -13,7 +13,7 @@ from ultralytics import YOLO
 
 CORNER_NAMES = ("top_left", "top_right", "bottom_right", "bottom_left")
 DEFAULT_OFFSET_RATIO = 0.20
-DEFAULT_WEIGHT_NAME = "yolo26s-hoop-pose.pt"
+DEFAULT_WEIGHT_NAME = "rimsight-yolo26s-pose.pt"
 
 
 def select_device(requested: str = "auto") -> str:
@@ -55,6 +55,7 @@ def resolve_default_weights(weights: str | Path | None = None) -> Path:
         pkg_dir / "assets" / DEFAULT_WEIGHT_NAME,
         pkg_dir.parent.parent / "weights" / DEFAULT_WEIGHT_NAME,
         Path.cwd() / "weights" / DEFAULT_WEIGHT_NAME,
+        pkg_dir.parent.parent / "runs" / "pose" / "rimsight_yolo26s_pose" / "weights" / "last.pt",
         pkg_dir.parent.parent / "runs" / "pose" / "yolo26s_hoop_pose" / "weights" / "last.pt",
     ]
     for cand in candidates:
@@ -254,3 +255,8 @@ def draw_detections(
         )
 
     return out
+
+
+# Primary RimSight aliases
+RimDetection = HoopDetection
+RimSightDetector = HoopDetector

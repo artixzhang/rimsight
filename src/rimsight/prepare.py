@@ -215,7 +215,7 @@ def convert_dataset(
     with open(dst_dir / "data.yaml", "w", encoding="utf-8") as fp:
         yaml.safe_dump(data_yaml, fp, sort_keys=False, allow_unicode=True)
 
-    print("[hoop-prepare] Conversion complete!")
+    print("[rimsight-prepare] Conversion complete!")
     for split, info in stats.items():
         print(
             f"  {split:5s}: {info['images']} images, {info['objects']} backboards, "

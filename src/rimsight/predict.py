@@ -30,7 +30,7 @@ def main() -> None:
         "--weights",
         type=str,
         default=None,
-        help="Path to fine-tuned YOLO26-Pose weights (defaults to bundled yolo26s-hoop-pose.pt)",
+        help="Path to fine-tuned YOLO26-Pose weights (defaults to bundled rimsight-yolo26s-pose.pt)",
     )
     parser.add_argument(
         "--out-dir",
@@ -64,15 +64,15 @@ def main() -> None:
         imgsz=args.imgsz,
         offset_ratio=args.offset_ratio,
     )
-    print(f"[hoop-predict] weights : {detector.weights_path}")
-    print(f"[hoop-predict] device  : {describe_device(detector.device)}")
+    print(f"[rimsight-predict] weights : {detector.weights_path}")
+    print(f"[rimsight-predict] device  : {describe_device(detector.device)}")
 
     img_paths = _collect_images(Path(args.source))
     all_preds = []
     for img_path in img_paths:
         frame = cv2.imread(str(img_path))
         if frame is None:
-            print(f"[hoop-predict] Skipping unreadable image: {img_path}")
+            print(f"[rimsight-predict] Skipping unreadable image: {img_path}")
             continue
         dets = detector.detect(frame)
         vis = draw_detections(frame, dets)
@@ -83,8 +83,8 @@ def main() -> None:
     with open(json_path, "w", encoding="utf-8") as fp:
         json.dump(all_preds, fp, indent=2, ensure_ascii=False)
 
-    print(f"[hoop-predict] Processed {len(all_preds)} image(s) -> {out_dir}")
-    print(f"[hoop-predict] JSON saved -> {json_path}")
+    print(f"[rimsight-predict] Processed {len(all_preds)} image(s) -> {out_dir}")
+    print(f"[rimsight-predict] JSON saved -> {json_path}")
 
 
 if __name__ == "__main__":
