@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hoop-recognition"
+version = "0.1.0"
+description = "YOLO26-Pose basketball backboard & hoop target keypoint detector for shooting tasks (Linux CUDA / macOS MPS / CPU)"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy>=1.24.0,<2.3.0",
+    "opencv-python>=4.8.0",
+    "pyyaml>=6.0",
+    "torch>=2.2.0",
+    "ultralytics>=8.4.0",
+]
+
+[project.scripts]
+hoop-live = "hoop_recognition.live:main"
+hoop-predict = "hoop_recognition.predict:main"
+hoop-prepare = "hoop_recognition.prepare:main"
+hoop-train = "hoop_recognition.train:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hoop_recognition"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"weights/yolo26s-hoop-pose.pt" = "hoop_recognition/assets/yolo26s-hoop-pose.pt"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/hoop_recognition",
+    "weights/yolo26s-hoop-pose.pt",
+    "README.md",
+    "pyproject.toml",
+    ".python-version",
+]

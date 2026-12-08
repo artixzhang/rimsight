@@ -1,0 +1,32 @@
+# Datasets & archives (not tracked in git)
+datasets/
+Backboard-Segmentation.v1i.yolo26/
+*.zip
+
+# Training runs & prediction outputs
+runs/
+snapshots/
+
+# Base pretrained weights (auto-downloaded by ultralytics when training)
+# Note: fine-tuned weights/yolo26s-hoop-pose.pt IS tracked for out-of-the-box inference.
+weights/yolo26n-pose.pt
+weights/yolo26s-pose.pt
+weights/yolo26m-pose.pt
+weights/yolo26l-pose.pt
+weights/yolo26x-pose.pt
+
+# Python & uv artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
