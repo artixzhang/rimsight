@@ -339,14 +339,32 @@ def draw_detections(
     frame_bgr: np.ndarray,
     detections: list[HoopDetection],
     show_direct_kpt: bool = True,
+    backboard_alpha: float = 0.22,
+    copy: bool = True,
 ) -> np.ndarray:
-    """Draw backboard quad, labeled corners, and hoop target crosshair onto a copy of the frame."""
-    out = frame_bgr.copy()
+    """Draw translucent light-blue backboard quad, labeled corners, and hoop target crosshair."""
+    out = frame_bgr.copy() if copy else frame_bgr
     corner_colors = ((0, 0, 255), (0, 255, 0), (255, 0, 0), (0, 255, 255))
     short_names = ("TL", "TR", "BR", "BL")
+    h, w = out.shape[:2]
 
     for det in detections:
         x1, y1, x2, y2 = det.bbox_xyxy.astype(int)
+        quad = det.corners_xy.astype(np.int32)
+
+        # Fast ROI translucent light-blue backboard fill
+        if backboard_alpha > 0.0:
+            rx1 = max(0, int(quad[:, 0].min()) - 2)
+            ry1 = max(0, int(quad[:, 1].min()) - 2)
+            rx2 = min(w, int(quad[:, 0].max()) + 3)
+            ry2 = min(h, int(quad[:, 1].max()) + 3)
+            if rx2 > rx1 and ry2 > ry1:
+                roi = out[ry1:ry2, rx1:rx2]
+                overlay = roi.copy()
+                shifted = quad - np.array([rx1, ry1], dtype=np.int32)
+                cv2.fillPoly(overlay, [shifted], (255, 210, 120), cv2.LINE_AA)
+                cv2.addWeighted(overlay, backboard_alpha, roi, 1.0 - backboard_alpha, 0.0, dst=roi)
+
         cv2.rectangle(out, (x1, y1), (x2, y2), (180, 180, 180), 1)
         label = (
             f"backboard #{det.track_id} {det.conf:.2f}"
@@ -364,9 +382,8 @@ def draw_detections(
             cv2.LINE_AA,
         )
 
-        # Backboard quadrilateral
-        quad = det.corners_xy.astype(np.int32)
-        cv2.polylines(out, [quad], isClosed=True, color=(0, 255, 0), thickness=2)
+        # Backboard quadrilateral outline
+        cv2.polylines(out, [quad], isClosed=True, color=(255, 220, 100), thickness=2, lineType=cv2.LINE_AA)
 
         for pt, col, name in zip(det.corners_xy, corner_colors, short_names):
             px, py = int(round(pt[0])), int(round(pt[1]))

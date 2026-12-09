@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cv2
 
+from .ball import BallDetector, draw_ball_detections
 from .detector import DEFAULT_OFFSET_RATIO, HoopDetector, describe_device, draw_detections
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
@@ -23,14 +24,27 @@ def _collect_images(source: Path) -> list[Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run YOLO26-Pose inference on an image or directory of images."
+        description="Run YOLO26 backboard & basketball inference on an image or directory of images."
     )
     parser.add_argument("--source", type=str, required=True, help="Image file or directory")
+    parser.add_argument(
+        "--mode",
+        type=str,
+        choices=("both", "hoop", "ball"),
+        default="both",
+        help="Detection target(s): 'both' (hoop + basketball), 'hoop' only, or 'ball' only (default: both)",
+    )
     parser.add_argument(
         "--weights",
         type=str,
         default=None,
-        help="Path to fine-tuned YOLO26-Pose weights (defaults to bundled rimsight-yolo26s-pose.pt)",
+        help="Path to fine-tuned backboard YOLO26-Pose weights (defaults to bundled rimsight-yolo26s-pose.pt)",
+    )
+    parser.add_argument(
+        "--ball-weights",
+        type=str,
+        default=None,
+        help="Path to fine-tuned basketball YOLO26 weights (defaults to bundled rimsight-ball-yolo26n.pt)",
     )
     parser.add_argument(
         "--out-dir",
@@ -50,7 +64,8 @@ def main() -> None:
         default=DEFAULT_OFFSET_RATIO,
         help="Upward offset ratio from bottom center toward top center (default: 0.20)",
     )
-    parser.add_argument("--conf", type=float, default=0.45, help="Confidence threshold")
+    parser.add_argument("--conf", type=float, default=0.45, help="Backboard confidence threshold")
+    parser.add_argument("--ball-conf", type=float, default=0.35, help="Basketball confidence threshold")
     parser.add_argument(
         "--min-kpt-conf",
         type=float,
@@ -63,16 +78,34 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    detector = HoopDetector(
-        weights=args.weights,
-        device=args.device,
-        conf=args.conf,
-        imgsz=args.imgsz,
-        offset_ratio=args.offset_ratio,
-        min_kpt_conf=args.min_kpt_conf,
+    hoop_detector = (
+        HoopDetector(
+            weights=args.weights,
+            device=args.device,
+            conf=args.conf,
+            imgsz=args.imgsz,
+            offset_ratio=args.offset_ratio,
+            min_kpt_conf=args.min_kpt_conf,
+        )
+        if args.mode in ("both", "hoop")
+        else None
     )
-    print(f"[rimsight-predict] weights : {detector.weights_path}")
-    print(f"[rimsight-predict] device  : {describe_device(detector.device)}")
+    ball_detector = (
+        BallDetector(
+            weights=args.ball_weights,
+            device=args.device,
+            conf=args.ball_conf,
+            imgsz=args.imgsz,
+        )
+        if args.mode in ("both", "ball")
+        else None
+    )
+    active_dev = hoop_detector.device if hoop_detector is not None else ball_detector.device  # type: ignore[union-attr]
+    if hoop_detector is not None:
+        print(f"[rimsight-predict] hoop wt : {hoop_detector.weights_path}")
+    if ball_detector is not None:
+        print(f"[rimsight-predict] ball wt : {ball_detector.weights_path}")
+    print(f"[rimsight-predict] device  : {describe_device(active_dev)}")
 
     img_paths = _collect_images(Path(args.source))
     all_preds = []
@@ -81,10 +114,18 @@ def main() -> None:
         if frame is None:
             print(f"[rimsight-predict] Skipping unreadable image: {img_path}")
             continue
-        dets = detector.detect(frame)
-        vis = draw_detections(frame, dets)
+        hoops = hoop_detector.detect(frame) if hoop_detector is not None else []
+        balls = ball_detector.detect(frame) if ball_detector is not None else []
+        vis = draw_detections(frame, hoops, copy=True)
+        vis = draw_ball_detections(vis, balls, copy=False)
         cv2.imwrite(str(out_dir / img_path.name), vis)
-        all_preds.append({"image": img_path.name, "detections": [d.to_dict() for d in dets]})
+        all_preds.append(
+            {
+                "image": img_path.name,
+                "detections": [d.to_dict() for d in hoops],
+                "balls": [b.to_dict() for b in balls],
+            }
+        )
 
     json_path = out_dir / "predictions.json"
     with open(json_path, "w", encoding="utf-8") as fp:
