@@ -31,6 +31,8 @@ class RimSightService:
         provider: CameraProvider | None = None,
         pipeline: Scene3DPipeline | None = None,
         on_frame: Callable[[RGBDFrame, SceneFrame, dict[str, Any]], None] | None = None,
+        replay_loop: bool = False,
+        replay_realtime: bool = False,
     ) -> None:
         self.cfg = cfg
         self.config_path = config_path
@@ -40,9 +42,13 @@ class RimSightService:
         self.publishers = PublisherHub(cfg.network)
         self.recorder = AsyncRecorder(cfg.recording)
         self._on_frame = on_frame
+        self.replay_loop = bool(replay_loop)
+        self.replay_realtime = bool(replay_realtime)
 
         self._stop_event = threading.Event()
+        self._capture_stop = threading.Event()
         self._cfg_lock = threading.RLock()
+        self._provider_lock = threading.Lock()
         self._mailbox_cond = threading.Condition()
         self._latest_rgbd: RGBDFrame | None = None
         self._capture_eof: bool = False
@@ -78,13 +84,18 @@ class RimSightService:
         if self.pipeline is None:
             self.pipeline = Scene3DPipeline(self.cfg)
         if self.provider is None:
-            self.provider = create_camera_source(self.cfg.camera)
+            self.provider = create_camera_source(
+                self.cfg.camera,
+                replay_loop=self.replay_loop,
+                replay_realtime=self.replay_realtime,
+            )
         self.provider.open()
         self.publishers.open()
 
         if self.cfg.recording.auto_start:
             self.start_recording()
 
+        self._capture_stop.clear()
         self._capture_thread = threading.Thread(
             target=self._capture_loop, name="rimsight-capture", daemon=True
         )
@@ -103,6 +114,7 @@ class RimSightService:
     def stop(self) -> None:
         """Gracefully stop all threads, flush active recordings, and release sockets/camera."""
         self._stop_event.set()
+        self._capture_stop.set()
         with self._mailbox_cond:
             self._mailbox_cond.notify_all()
 
@@ -237,12 +249,85 @@ class RimSightService:
             return {"ok": True}
         return {"ok": False, "error": f"unknown command '{cmd}'"}
 
+    def switch_camera(self, camera_patch: dict[str, Any]) -> dict[str, Any]:
+        """Hot-switch camera backend/source/resolution at runtime without stopping the server."""
+        if not isinstance(camera_patch, dict):
+            return {"ok": False, "error": "camera_patch must be a dict"}
+        with self._provider_lock:
+            # Build candidate config first and test opening before disturbing running state
+            with self._cfg_lock:
+                cand_cfg = RimSightConfig.from_dict(self.cfg.to_dict())
+                cand_cfg.apply_patch({"camera": camera_patch})
+            try:
+                new_provider = create_camera_source(
+                    cand_cfg.camera,
+                    replay_loop=True,
+                    replay_realtime=True,
+                )
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+
+            # Stop existing capture thread & close old provider cleanly so device can be reopened
+            self._capture_stop.set()
+            if self._capture_thread is not None and self._capture_thread.is_alive():
+                self._capture_thread.join(timeout=3.0)
+            old_provider = self.provider
+            if old_provider is not None:
+                try:
+                    old_provider.close()
+                except Exception:
+                    pass
+
+            try:
+                new_provider.open()
+            except Exception as exc:
+                # Attempt to restore previous provider on failure
+                if old_provider is not None:
+                    try:
+                        old_provider.open()
+                        self._capture_stop.clear()
+                        self._capture_thread = threading.Thread(
+                            target=self._capture_loop, name="rimsight-capture", daemon=True
+                        )
+                        self._capture_thread.start()
+                    except Exception:
+                        pass
+                return {"ok": False, "error": str(exc)}
+
+            with self._cfg_lock:
+                self.cfg.camera = cand_cfg.camera
+                if self.pipeline is not None:
+                    self.pipeline.reset_trackers()
+
+            self.provider = new_provider
+            self._external_provider = None
+            with self._mailbox_cond:
+                self._latest_rgbd = None
+                self._capture_eof = False
+            self._capture_stop.clear()
+            self._capture_thread = threading.Thread(
+                target=self._capture_loop, name="rimsight-capture", daemon=True
+            )
+            self._capture_thread.start()
+            if self._infer_thread is None or not self._infer_thread.is_alive():
+                self._infer_thread = threading.Thread(
+                    target=self._infer_loop, name="rimsight-infer", daemon=True
+                )
+                self._infer_thread.start()
+            return {
+                "ok": True,
+                "camera": new_provider.label,
+                "config": self.cfg.to_dict()["camera"],
+            }
+
     def _capture_loop(self) -> None:
-        assert self.provider is not None
-        while not self._stop_event.is_set():
-            frame = self.provider.read()
+        provider = self.provider
+        if provider is None:
+            return
+        while not self._stop_event.is_set() and not self._capture_stop.is_set():
+            frame = provider.read()
             if frame is None:
-                if self.provider.is_live:
+                if provider.is_live:
                     time.sleep(0.002)
                     continue
                 with self._mailbox_cond:

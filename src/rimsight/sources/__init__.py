@@ -9,13 +9,18 @@ from .replay_source import ReplaySource
 from .zed_source import ZedSource
 
 
-def create_camera_source(cfg: CameraConfig) -> CameraProvider:
+def create_camera_source(
+    cfg: CameraConfig,
+    *,
+    replay_loop: bool = False,
+    replay_realtime: bool = False,
+) -> CameraProvider:
     """Instantiate a CameraProvider from configuration without hard-requiring depth SDKs."""
     backend = (cfg.backend or "opencv").strip().lower()
     if backend == "opencv":
         return OpenCVSource(cfg)
     if backend == "replay":
-        return ReplaySource(cfg)
+        return ReplaySource(cfg, loop=replay_loop, realtime=replay_realtime)
     if backend == "zed":
         return ZedSource(cfg)
     raise ValueError(f"Unsupported camera backend '{cfg.backend}'. Expected: opencv | zed | replay.")

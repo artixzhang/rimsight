@@ -80,6 +80,7 @@ from .sources import (
 )
 from .tracker import HoopTracker, OneEuroFilter
 from .tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
+from .web import WebServerRunner, create_web_app
 
 __all__ = [
     "CORNER_NAMES",
@@ -124,12 +125,14 @@ __all__ = [
     "SolverConfig",
     "TrackingConfig",
     "UdpPublisher",
+    "WebServerRunner",
     "ZedSource",
     "ZmqPublisher",
     "classify_camera",
     "colorize_depth_m",
     "compute_hoop_from_corners",
     "create_camera_source",
+    "create_web_app",
     "draw_3d_overlays",
     "draw_ball_detections",
     "draw_detections",
@@ -157,4 +160,4 @@ __all__ = [
     "solve_ball_monocular",
     "validate_backboard_quad",
 ]
-__version__ = "0.6.0"
+__version__ = "0.7.0"

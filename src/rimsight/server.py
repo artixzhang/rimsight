@@ -1,18 +1,29 @@
-"""Headless background data publishing & recording daemon (`rimsight-server`)."""
+"""Headless background data publishing, recording, and LAN Web visualization daemon (`rimsight-server`)."""
 
 from __future__ import annotations
 
 import argparse
 import signal
+import socket
 import time
 
 from .config import load_config, resolve_default_config_path
 from .service import RimSightService
+from .web import WebServerRunner
+
+
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return str(s.getsockname()[0])
+    except OSError:
+        return "127.0.0.1"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run RimSight headless 3D perception, ZMQ/UDP publisher, and remote-control daemon."
+        description="Run RimSight headless 3D perception, ZMQ/UDP publisher, remote RPC, and LAN Web console."
     )
     parser.add_argument(
         "--config",
@@ -33,6 +44,9 @@ def main() -> None:
     parser.add_argument("--udp", action="store_true", help="Enable optional raw UDP publisher")
     parser.add_argument("--udp-host", type=str, default=None, help="UDP target IP / broadcast / comma-separated list")
     parser.add_argument("--udp-port", type=int, default=None, help="UDP target port (default: 9000)")
+    parser.add_argument("--web-host", type=str, default=None, help="Web UI bind host (default: 0.0.0.0)")
+    parser.add_argument("--web-port", type=int, default=None, help="Web UI port (default from config: 8080)")
+    parser.add_argument("--no-web", action="store_true", help="Disable LAN Web visualization console")
     parser.add_argument("--record", action="store_true", help="Start recording immediately on launch")
     parser.add_argument("--record-tag", type=str, default=None, help="Optional session tag when --record is used")
     parser.add_argument("--record-rgbd", action="store_true", help="Also record .npz RGB-D frames for offline replay")
@@ -73,10 +87,22 @@ def main() -> None:
         cfg.network.udp_host = args.udp_host
     if args.udp_port is not None:
         cfg.network.udp_port = args.udp_port
+    if args.web_host is not None:
+        cfg.network.web_host = args.web_host
+    if args.web_port is not None:
+        cfg.network.web_port = args.web_port
+    if args.no_web:
+        cfg.network.web_enabled = False
     if args.record_rgbd:
         cfg.recording.record_rgbd = True
 
-    service = RimSightService(cfg, config_path=cfg_path)
+    service = RimSightService(
+        cfg,
+        config_path=cfg_path,
+        replay_loop=True,
+        replay_realtime=True,
+    )
+    web_runner: WebServerRunner | None = None
 
     def _handle_sig(_sig, _frame) -> None:
         service.stop()
@@ -85,16 +111,27 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _handle_sig)
 
     service.start()
+    if cfg.network.web_enabled:
+        web_runner = WebServerRunner(
+            service, host=cfg.network.web_host, port=cfg.network.web_port
+        )
+        web_runner.start()
+
     if args.record and not service.recorder.active:
         res = service.start_recording(tag=args.record_tag, record_rgbd=cfg.recording.record_rgbd)
         print(f"[rimsight-server] recording started -> {res.get('session_dir')}")
 
     st = service.get_status()
+    lan_ip = _detect_lan_ip()
     print(f"[rimsight-server] config    : {cfg_path if cfg_path else '(defaults)'}")
     print(f"[rimsight-server] camera    : {st['camera']}")
     print(f"[rimsight-server] device    : {st['device']}")
     print(f"[rimsight-server] publish   : {', '.join(st['endpoints']) or '(none)'}")
     print(f"[rimsight-server] control   : {st['control_endpoint'] or '(disabled)'}")
+    if web_runner is not None:
+        print(f"[rimsight-server] web ui    : http://{lan_ip}:{cfg.network.web_port}  (local: {web_runner.url})")
+    else:
+        print("[rimsight-server] web ui    : (disabled)")
     print("[rimsight-server] running (Ctrl+C to stop)...")
 
     try:
@@ -115,6 +152,8 @@ def main() -> None:
             else:
                 time.sleep(0.2)
     finally:
+        if web_runner is not None:
+            web_runner.stop()
         service.stop()
         print("[rimsight-server] stopped cleanly.")
 

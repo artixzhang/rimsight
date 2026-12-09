@@ -4,11 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rimsight"
-version = "0.6.0"
+version = "0.7.0"
 description = "RimSight: YOLO26 basketball backboard, hoop & ball detector for shooting robotics (Linux CUDA / Jetson Orin / macOS MPS / CPU)"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
+    "fastapi>=0.115.0",
     "numpy>=1.24.0,<2.3.0",
     "opencv-python>=4.8.0",
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
@@ -16,6 +17,7 @@ dependencies = [
     "pyzmq>=26.0.0",
     "torch>=2.2.0",
     "ultralytics>=8.4.0",
+    "uvicorn[standard]>=0.32.0",
 ]
 
 [project.optional-dependencies]

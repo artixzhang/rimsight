@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RimSight · 3D Vision Console</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot" id="conn-dot"></span>
+          <span class="brand-name">RimSight</span>
+        </div>
+        <div class="pill-group">
+          <span class="metric-pill" id="fps-pill">--.- FPS</span>
+          <span class="metric-pill subtle" id="solver-pill">--</span>
+          <span class="metric-pill subtle" id="cam-pill">Connecting...</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="segmented" id="view-switch" role="group" aria-label="View Mode">
+          <button class="seg-btn active" data-view="rgb">RGB</button>
+          <button class="seg-btn" data-view="depth" id="btn-view-depth">Depth</button>
+          <button class="seg-btn" data-view="split" id="btn-view-split">Split</button>
+        </div>
+
+        <div class="chip-group">
+          <button class="chip active" data-layer="masks">Masks</button>
+          <button class="chip active" data-layer="hoop3d">3D Rim</button>
+          <button class="chip active" data-layer="axes">Axes</button>
+        </div>
+
+        <button class="icon-btn" id="btn-fullscreen" title="Fullscreen">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage" id="stage">
+        <canvas id="viewport"></canvas>
+        <div class="stage-empty" id="stage-empty">
+          <div class="spinner"></div>
+          <span>Waiting for camera stream...</span>
+        </div>
+        <div class="toast" id="toast"></div>
+      </section>
+
+      <aside class="inspector">
+        <!-- 3D Telemetry -->
+        <section class="card">
+          <div class="card-head">
+            <span class="card-title">3D Pose · Robot Frame (m)</span>
+            <span class="frame-hint">+X Fwd · +Y Left · +Z Up</span>
+          </div>
+
+          <div class="tele-block" id="tele-basket">
+            <div class="tele-row-head">
+              <span class="tele-name"><i class="dot dot-blue"></i>Basket <small>Rigid Body</small></span>
+              <span class="status-badge" id="basket-status">missing</span>
+            </div>
+            <div class="xyz-grid">
+              <div class="xyz-cell"><label>X</label><span class="mono" id="bx">--</span></div>
+              <div class="xyz-cell"><label>Y</label><span class="mono" id="by">--</span></div>
+              <div class="xyz-cell"><label>Z</label><span class="mono" id="bz">--</span></div>
+            </div>
+            <div class="quat-line">
+              <label>Quat (wxyz)</label>
+              <span class="mono" id="bq">--</span>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="tele-block" id="tele-ball">
+            <div class="tele-row-head">
+              <span class="tele-name"><i class="dot dot-orange"></i>Basketball <small>Marker</small></span>
+              <span class="status-badge" id="ball-status">missing</span>
+            </div>
+            <div class="xyz-grid">
+              <div class="xyz-cell"><label>X</label><span class="mono" id="mx">--</span></div>
+              <div class="xyz-cell"><label>Y</label><span class="mono" id="my">--</span></div>
+              <div class="xyz-cell"><label>Z</label><span class="mono" id="mz">--</span></div>
+            </div>
+            <div class="quat-line">
+              <label>Radius / State</label>
+              <span class="mono" id="mr">--</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Recording -->
+        <section class="card">
+          <div class="card-head">
+            <span class="card-title">Recording</span>
+            <span class="mono subtle-text" id="rec-meta">Idle</span>
+          </div>
+          <div class="rec-controls">
+            <input type="text" id="rec-tag" class="input" placeholder="Session tag (optional)" />
+            <button class="btn btn-rec" id="btn-record">
+              <span class="rec-dot"></span>
+              <span id="btn-record-label">Start</span>
+            </button>
+          </div>
+          <div class="inline-checks">
+            <label class="mini-check"><input type="checkbox" id="rec-video" checked /><span>MP4</span></label>
+            <label class="mini-check"><input type="checkbox" id="rec-annotated" /><span>Annotated</span></label>
+            <label class="mini-check"><input type="checkbox" id="rec-rgbd" /><span>RGB-D (.npz)</span></label>
+          </div>
+        </section>
+
+        <!-- Tabbed Configuration -->
+        <section class="card card-grow">
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="source">Source &amp; 3D</button>
+            <button class="tab-btn" data-tab="physical">Physical</button>
+            <button class="tab-btn" data-tab="network">Network</button>
+          </div>
+
+          <!-- Tab 1: Source & 3D -->
+          <div class="tab-panel active" id="tab-source">
+            <div class="field-row">
+              <label>Backend</label>
+              <select id="cfg-backend" class="input">
+                <option value="opencv">OpenCV (Webcam / Video)</option>
+                <option value="zed">ZED 2i (Stereo Depth)</option>
+                <option value="replay">Replay (.npz / Video)</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label>Camera / Source</label>
+              <div class="input-with-btn">
+                <select id="cfg-camera-select" class="input"></select>
+                <button class="btn btn-ghost btn-sm" id="btn-refresh-cams" title="Refresh cameras">↻</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <label>Custom Source</label>
+              <div class="input-with-btn">
+                <input type="text" id="cfg-source-text" class="input mono" placeholder="auto / 0 / path.svo2" />
+                <button class="btn btn-primary btn-sm" id="btn-apply-cam">Apply</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="field-grid-2">
+              <div class="field-row">
+                <label>Targets</label>
+                <select id="cfg-det-mode" class="input">
+                  <option value="both">Both</option>
+                  <option value="hoop">Hoop Only</option>
+                  <option value="ball">Ball Only</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label>3D Solver</label>
+                <select id="cfg-solver-mode" class="input">
+                  <option value="auto">Auto</option>
+                  <option value="hybrid">Hybrid (Depth+PnP)</option>
+                  <option value="depth_only">Depth Only</option>
+                  <option value="pnp_only">PnP Only</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="toggle-list">
+              <label class="toggle-item"><span>Depth Estimation</span><input type="checkbox" id="sw-depth" class="switch" /></label>
+              <label class="toggle-item"><span>Monocular PnP</span><input type="checkbox" id="sw-pnp" class="switch" /></label>
+              <label class="toggle-item"><span>Physical Size Prior</span><input type="checkbox" id="sw-size-prior" class="switch" /></label>
+              <label class="toggle-item"><span>Occlusion Completion</span><input type="checkbox" id="sw-occlusion" class="switch" /></label>
+              <label class="toggle-item"><span>Hoop Temporal Smooth</span><input type="checkbox" id="sw-hoop-smooth" class="switch" /></label>
+              <label class="toggle-item"><span>Ball Kalman Filter</span><input type="checkbox" id="sw-ball-kf" class="switch" /></label>
+              <label class="toggle-item"><span>Mirror Frame</span><input type="checkbox" id="sw-mirror" class="switch" /></label>
+            </div>
+
+            <div class="actions-row">
+              <button class="btn btn-ghost" id="btn-reset-trackers">Reset Trackers</button>
+              <button class="btn btn-primary" id="btn-save-yaml-1">Save YAML</button>
+            </div>
+          </div>
+
+          <!-- Tab 2: Physical & Detection -->
+          <div class="tab-panel" id="tab-physical">
+            <div class="field-grid-2">
+              <div class="field-row">
+                <label>Board Width (m)</label>
+                <input type="number" step="0.01" min="0.1" id="phy-bw" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Board Height (m)</label>
+                <input type="number" step="0.01" min="0.1" id="phy-bh" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Rim Height (m)</label>
+                <input type="number" step="0.005" min="0.0" id="phy-rh" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Rim Protrusion (m)</label>
+                <input type="number" step="0.005" min="0.05" id="phy-ro" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Rim Radius (m)</label>
+                <input type="number" step="0.005" min="0.05" id="phy-rr" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Ball Radius (m)</label>
+                <input type="number" step="0.002" min="0.03" id="phy-br" class="input mono" />
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label>Hoop Confidence</label>
+                <span class="mono" id="val-hoop-conf">0.45</span>
+              </div>
+              <input type="range" min="0.10" max="0.90" step="0.05" id="sl-hoop-conf" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label>Ball Confidence</label>
+                <span class="mono" id="val-ball-conf">0.35</span>
+              </div>
+              <input type="range" min="0.10" max="0.90" step="0.05" id="sl-ball-conf" />
+            </div>
+
+            <div class="actions-row">
+              <button class="btn btn-ghost" id="btn-apply-physical">Apply Now</button>
+              <button class="btn btn-primary" id="btn-save-yaml-2">Save YAML</button>
+            </div>
+          </div>
+
+          <!-- Tab 3: Network & Recordings -->
+          <div class="tab-panel" id="tab-network">
+            <div class="ep-list" id="endpoints-list"></div>
+            <div class="divider"></div>
+            <div class="card-head" style="margin-bottom:8px;">
+              <span class="card-title">Recent Sessions</span>
+              <button class="btn btn-ghost btn-xs" id="btn-refresh-recs">Refresh</button>
+            </div>
+            <div class="rec-list" id="recordings-list">
+              <div class="empty-note">No recordings yet</div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

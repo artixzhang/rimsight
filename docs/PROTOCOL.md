@@ -30,7 +30,7 @@
 | **实时数据流（主）** | **ZMQ `PUB`** (`tcp://*:5560`) | `5560` | **开启** | 高频单向广播每帧 3D 刚体与标记点，与 `RoboJuDo` `ZmqJsonClient` 原生兼容 |
 | **远程控制 RPC** | **ZMQ `REP`** (`tcp://*:5561`) | `5561` | **开启** | 请求-响应接口：启停录制、查询状态、热更新配置、重置跟踪器 |
 | **实时数据流（可选）** | **原生 UDP** (`udp://<host>:9000`) | `9000` | 关闭 | 极简无 ZMQ 依赖或广播/组播场景，发送与 ZMQ 完全相同的 UTF-8 JSON |
-| **局域网 Web 前端** | HTTP / WebSocket (Phase 5) | `8080` | 预留 | 远程浏览器画面查看与在线配置 |
+| **局域网 Web 前端** | HTTP / WebSocket (`0.0.0.0:8080`) | `8080` | **开启** | 局域网浏览器画面查看（Canvas 遮罩 + 3D 篮筐）、在线配置与一键录制 |
 
 > **防积压机制**：ZMQ 服务端设置 `SNDHWM=1` + `NOBLOCK`；建议订阅端设置 `zmq.CONFLATE = 1`（或循环非阻塞读空缓冲区只保留最新一帧），确保闭环控制永远拿到最新一帧。
 
@@ -138,7 +138,23 @@
 
 ---
 
-## 5. 离线录制文件目录结构
+## 5. 局域网 Web HTTP / WebSocket 接口（默认端口 `8080`）
+
+| 接口 | 方法 / 类型 | 说明 |
+| --- | --- | --- |
+| `/` | `GET` | 现代化单页 Web 控制台（Canvas 同步矢量渲染 + 在线配置面板） |
+| `/ws/live?view=rgb\|depth\|split&fps=30` | `WebSocket` | 帧同步二进制流：`[4字节大端 uint32 JSON长度][UTF-8 几何与3D元数据][JPEG字节]`；无客户端连接时零编码开销 |
+| `/api/status` | `GET` | 查询实时 FPS、序号、相机、设备、广播端点与录制状态 |
+| `/api/cameras` | `GET` | 枚举当前宿主机可用摄像头及 ZED 可用状态 |
+| `/api/config` | `GET` / `PATCH` | 读取或热更新运行配置（物理尺寸、深度/PnP 开关、置信度、卡尔曼开关等） |
+| `/api/config/save` | `POST` | 将当前运行配置原子写回 `configs/rimsight.yaml` |
+| `/api/camera/switch` | `POST` | 运行中热切换相机后端（`opencv` / `zed` / `replay`）与数据源 |
+| `/api/record/start` / `/api/record/stop` | `POST` | 一键启停异步录制 |
+| `/api/recordings` | `GET` | 列出最近录制会话元数据 |
+
+---
+
+## 6. 离线录制文件目录结构
 
 每次调用 `record_start` 会在 `recording.output_dir`（默认 `recordings/`）下生成独立会话目录：
 
@@ -155,7 +171,7 @@ recordings/20261209_171000_shot1/
 
 ---
 
-## 6. 跨项目接入示例
+## 7. 跨项目接入示例
 
 ### 6.1 Python 客户端（ZMQ 订阅，推荐，直接兼容 RoboJuDo）
 

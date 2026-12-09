@@ -228,9 +228,9 @@ $$x_r = z_o,\quad y_r = -x_o,\quad z_r = -y_o$$
 - [x] **4.2 实现异步数据录制器（`AsyncRecorder`）**（[recorder.py](src/rimsight/recorder.py)）：后台独立写线程零阻塞录制 `frames.jsonl` + `video.mp4` + 可选 `rgbd/*.npz`（可直接由 `ReplaySource` 离线回放），并在广播帧中嵌入轻量 `recording` 状态块。
 - [x] **4.3 编写跨项目网络协议与调用规范文档**：[docs/PROTOCOL.md](docs/PROTOCOL.md)（完整覆盖坐标系/单位/四元数、数据包字段、远程控制 RPC、录制目录结构及 Python/C++ 客户端示例），并直接用 `RoboJuDo` 的 `ZmqJsonClient` 通过端到端联调测试。
 
-### Phase 5：局域网 Headless Web 可视化与配置前端
-- [ ] **5.1 后端 FastAPI + WebSocket 服务**（独立端口，无客户端零渲染开销，支持热更新配置并写回 YAML）。
-- [ ] **5.2 前端 Canvas 可视化界面**：篮球橙色半透明完整圆遮罩、篮板淡蓝色半透明遮罩、真透视 3D 篮筐图形、3D 坐标与四元数实时表格、相机/深度/PnP 在线配置与录制开关。
+### Phase 5：局域网 Headless Web 可视化与配置前端（✅ 已完成）
+- [x] **5.1 后端 FastAPI + WebSocket 服务**（[web.py](src/rimsight/web.py)、[pipeline.py](src/rimsight/pipeline.py)、[service.py](src/rimsight/service.py)、[server.py](src/rimsight/server.py)）：独立端口（默认 `0.0.0.0:8080`），同步二进制帧协议 `[4B len][JSON][JPEG]`，无浏览器连接时零 JPEG 编码开销，支持相机源在线热切换、参数实时热更新与 YAML 原子写回、录制启停与会话查询，并同步补充至 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
+- [x] **5.2 前端 Canvas 可视化界面**（[index.html](src/rimsight/web_static/index.html)、[style.css](src/rimsight/web_static/style.css)、[app.js](src/rimsight/web_static/app.js)）：暗色极简现代布局，高分 `<canvas>` 实时矢量渲染——篮板淡蓝色半透明遮罩与角点、3D 透视篮筐圆环/网兜/支架/三轴与坐标徽章、篮球橙色半透明完整圆遮罩（遮挡补全/卡尔曼预测自动虚线提示）与坐标徽章；支持 RGB / Depth / Split 视图切换、3D 刚体/标记点遥测、录制控制、物理尺寸与解算开关在线调参及一键复制 ZMQ/UDP/RPC 端点。
 
 ---
 

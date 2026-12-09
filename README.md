@@ -1,130 +1,120 @@
-# RimSight (`YOLO26-Pose`)
+# RimSight
 
-基于 **YOLO26-Pose** 的篮球篮板四角点与篮筐目标标记点检测工具包，面向投篮与机器人视觉瞄准任务设计。
+基于 **YOLO26** 的双目标（**篮筐/篮板 6-DoF 刚体 + 篮球 3-DoF 标记点**）3D 视觉感知、后台实时数据广播与局域网 Web 可视化服务，面向投篮机器人（Unitree G1 / Jetson Orin、Linux CUDA PC）与跨平台单目开发测试（macOS MPS / CPU）设计。
 
-- **跨平台自动加速**：自动选择 `NVIDIA CUDA`（Linux/Windows）、`Apple Silicon MPS`（macOS）或 `CPU`。
-- **开箱即用**：已打包微调权重 [`weights/rimsight-yolo26s-pose.pt`](weights/rimsight-yolo26s-pose.pt)，通过 `uv` 一键同步依赖即可直接运行。
-- **macOS 智能摄像头选择**：默认 `--source auto` 基于 AVFoundation / V4L2 自动识别并优先选择 MacBook 内置摄像头或外接 USB 物理摄像头，**自动跳过 iPhone 隔空连接（Continuity Camera）与 OBS 虚拟摄像头**；支持 `--list-cameras`、`--camera-name` 与运行中按 `c` 实时切换。
-- **抗误检与时序稳像**：内置几何凸四边形校验、关键点置信度门控、多帧确认防闪烁（Hysteresis）、单角点跳变抑制及 **One-Euro 自适应滤波**，显著抑制非篮筐误检与角点抖动。
-- **5 关键点输出**：同时输出篮板 4 角点 `[top_left, top_right, bottom_right, bottom_left]`、模型直接预测的篮筐点，以及基于 4 角点底部中心向上偏移推算的几何篮筐目标点。
+- **双目标高精度检测与稳像**：
+  - 篮板 / 篮筐：`weights/rimsight-yolo26s-pose.pt`（4 角点 + 根部关键点、几何凸四边形校验、Hysteresis 防闪烁、One-Euro 稳像）；
+  - 篮球：`weights/rimsight-ball-yolo26n.pt`（`5.5 MB` 轻量模型，含遮挡整圆补全与可配置高动态自适应卡尔曼滤波）。
+- **相机解耦与 3D 解算（`robot_z_up` 机器人系 `+X 前 / +Y 左 / +Z 上`，单位 `m`，四元数 `wxyz`）**：
+  - 支持 **ZED 2i 深度相机**（`pyzed` 通过可选 extra 解耦，不绑死主包）、**单目 OpenCV**（macOS 自动跳过 iPhone 隔空摄像头与 OBS 虚拟摄像头）与 **离线 RGB-D 回放**；
+  - 支持 `hybrid`（深度 + PnP 融合，含透明玻璃抗穿深保护）、`depth_only`（不依赖篮板物理尺寸配置）与 `pnp_only`（纯单目）三种 3D 解算模式。
+- **后台发布、远程控制与异步录制（≥ 50 Hz）**：
+  - 默认通过 **ZMQ `PUB` (`tcp://*:5560`)** 低延迟广播（原生兼容 `RoboJuDo`），可选开启 **UDP (`9000`)**；
+  - 提供 **ZMQ `REP` (`5561`)** 远程 RPC 与 `rimsight-ctl` CLI，支持远程启停异步数据录制（`frames.jsonl` + `video.mp4` + 可选 `rgbd/*.npz`）；
+  - 完整跨项目接口与数据协议见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
+- **局域网 Headless Web 控制台（默认 `:8080`）**：
+  - FastAPI + 同步二进制 WebSocket 推流（无浏览器接入时零编码开销）+ Retina `<canvas>` 高分矢量叠绘（淡蓝色篮板遮罩、真透视 3D 篮筐图形、橙色半透明完整圆篮球遮罩与 3D 坐标徽章）；
+  - 支持 RGB / Depth / Split 视图切换、相机热切换、解算/滤波开关、实物尺寸在线编辑写回 YAML 与录制控制。
 
 ---
 
-## 快速开始（Linux / macOS 通用）
+## 快速开始（Linux / Jetson Orin / macOS）
 
-### 1. 安装 `uv`（如尚未安装）
+### 1. 安装依赖
 
 ```bash
-# macOS / Linux
+# 如尚未安装 uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
-```
 
-### 2. 克隆仓库并安装依赖
-
-```bash
-git clone <your-repo-url>
-cd rimsight
-
-# 普通设备（MacBook / 普通单目 USB 摄像头，不安装 ZED 依赖）
+# 普通设备（macOS / 无 ZED 单目摄像头）
 uv sync
 
 # 配备 ZED 2i 的 Linux x86_64 或 Jetson Orin（需先安装官方 ZED SDK 5.5）
 uv sync --extra zed
 ```
 
-> - `uv sync` 会自动配置 Python 3.12 环境并根据当前系统安装匹配版本的 PyTorch（macOS Apple Silicon 自动启用 MPS GPU 加速，Linux 自动支持 NVIDIA CUDA）。
-> - `zed` 是标准可选依赖组（`[project.optional-dependencies]`），通过 `[tool.uv.sources]` 按平台自动拉取 Stereolabs 官方对应架构（`linux_x86_64` / `linux_aarch64`）与 Python 版本的 `pyzed` wheel，并完整锁进 `uv.lock`。安装后直接运行 `rimsight-live --backend zed`（激活 `.venv` 后）或 `uv run --extra zed rimsight-live --backend zed` 即可。
+> `zed` 是标准可选依赖组（`[project.optional-dependencies]`），通过 `[tool.uv.sources]` 自动按架构（`x86_64` / `aarch64`）与 Python 版本拉取对应 `pyzed` wheel 并锁定在 `uv.lock` 中，不影响非 ZED 设备同步。
 
 ---
 
-## 实时摄像头运行（Mac / Linux）
+## 后台服务与局域网 Web 控制台（推荐部署方式）
 
 ```bash
-# 1. 查看当前系统所有摄像头（编号、名称与类型：builtin / external / continuity / virtual）
+# 1. 启动完整后台服务（ZMQ PUB :5560 + Control RPC :5561 + LAN Web UI :8080）
+uv run --extra zed rimsight-server                      # ZED 主机
+uv run rimsight-server --backend opencv --source auto   # macOS / 普通单目
+
+# 启动后会打印局域网地址，例如：
+#   [rimsight-server] web ui : http://192.168.1.100:8080
+# 同一局域网任意设备浏览器打开即可查看实时画面、3D 坐标并在线调参/录制
+
+# 2. 常用参数示例
+uv run --extra zed rimsight-server --backend zed --solver-mode hybrid --web-port 8080
+uv run rimsight-server --backend replay --source recordings/<session>/rgbd
+uv run rimsight-server --udp --udp-host 192.168.1.255 --udp-port 9000   # 同时启用 UDP
+uv run rimsight-server --no-web                                         # 纯 Headless 无 Web 端口
+```
+
+### 数据订阅监听与远程控制 CLI
+
+```bash
+# 实时监听并打印 ZMQ / UDP 3D 数据流
+uv run rimsight-listen --endpoint tcp://127.0.0.1:5560
+uv run rimsight-listen --udp --port 9000
+
+# 远程查询状态、启停录制或热改配置（可从局域网另一台机器执行）
+uv run rimsight-ctl --endpoint tcp://<SERVER_IP>:5561 status
+uv run rimsight-ctl --endpoint tcp://<SERVER_IP>:5561 record-start --tag test1 --rgbd
+uv run rimsight-ctl --endpoint tcp://<SERVER_IP>:5561 record-stop
+uv run rimsight-ctl --endpoint tcp://<SERVER_IP>:5561 patch '{"solver":{"mode":"depth_only"}}'
+uv run rimsight-ctl --endpoint tcp://<SERVER_IP>:5561 save-config
+```
+
+跨项目消费（Python / C++ / `RoboJuDo`）的字段定义、坐标系约定、RPC 指令与 Web API 详见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
+
+---
+
+## 本地调试窗口（`rimsight-live`）与 TensorRT 加速
+
+```bash
+# 查看可用物理摄像头
 uv run rimsight-live --list-cameras
 
-# 2. 默认自动选择内置物理摄像头（自动跳过 iPhone 隔空摄像头与 OBS 虚拟摄像头）
-uv run rimsight-live
+# 启动本地 OpenCV 实时调试窗口（支持 ZED / OpenCV / Replay）
+uv run rimsight-live --backend opencv --source auto
+uv run --extra zed rimsight-live --backend zed
 
-# 3. 按名称精准指定摄像头，或优先选择外接 USB 摄像头
-uv run rimsight-live --camera-name "FaceTime"
-uv run rimsight-live --prefer external
-
-# 4. 常用选项：指定索引、镜像画面、录屏、调节置信度/偏移比例或关闭时序平滑对比
-uv run rimsight-live --source 0 --mirror --conf 0.45 --offset-ratio 0.20
-uv run rimsight-live --source /path/to/video.mp4 --save-video runs/demo_out.mp4
+# 导出 TensorRT FP16 引擎（Jetson Orin / NVIDIA GPU 跑满 >=50 Hz）
+uv run rimsight-export --target both --half --update-config
 ```
 
-**实时窗口快捷键**：
-- `q` / `ESC`：退出
-- `+` / `-`：实时增减篮筐目标点向上偏移比例（步进 `0.02`）
-- `[` / `]`：实时增减检测置信度阈值（步进 `0.05`）
-- `t`：切换时序稳像滤波（`ON` / `RAW`）
-- `c`：在可用物理摄像头之间循环切换
-- `m`：切换画面水平镜像
-- `s`：保存当前帧标注截图至 `snapshots/`
-- `Space`：暂停 / 恢复
-
-> **macOS 提示**：首次从终端运行 `uv run rimsight-live` 时，请在 **系统设置 → 隐私与安全性 → 摄像头** 中允许对应的终端应用（Terminal / iTerm2 / VS Code 等）访问摄像头。如需强制使用 iPhone 或 OBS，可通过 `--camera-name "iPhone"` 或 `--camera-name "OBS"` 显式指定。
+**`rimsight-live` 快捷键**：`q`/`ESC` 退出 · `b` 切换检测目标（双目标/篮筐/篮球） · `p` 切换 3D 叠加 · `d` 切换深度画中画 · `k` 切换篮球卡尔曼滤波 · `t` 切换篮板稳像 · `c` 切换摄像头 · `m` 镜像 · `s` 截图 · `Space` 暂停。
 
 ---
 
-## 批量图片预测与 JSON 导出
+## 配置文件（`configs/rimsight.yaml`）
+
+实物尺寸、相机内参、3D 解算策略、跟踪滤波、网络端口与录制选项均集中维护在 [`configs/rimsight.yaml`](configs/rimsight.yaml)，支持手动编辑或在 Web 控制台修改后点击 **Save YAML** 持久化：
+
+- `physical.backboard_width_m` / `backboard_height_m`：篮板宽高（米）
+- `physical.rim_height_from_bottom_m`：篮圈安装平面距离篮板底边的高度（米，留空时回退 `hoop_offset_ratio`）
+- `physical.rim_center_offset_m`：篮圈中心相对篮板平面的外伸距离（米）
+- `physical.rim_radius_m` / `ball_radius_m`：篮圈半径与篮球半径（米）
+
+---
+
+## 批量推理与模型微调
 
 ```bash
-uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions --offset-ratio 0.20 --conf 0.45
+# 批量图片推理与 JSON 导出
+uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions --mode both
+
+# 重新准备数据集与微调训练
+uv run rimsight-prepare --src Backboard-Segmentation.v1i.yolo26 --dst datasets/hoop_pose
+uv run rimsight-train --model yolo26s-pose.pt --data datasets/hoop_pose/data.yaml --epochs 160
+uv run rimsight-prepare-ball --src-dir datasets/basketball --dst datasets/ball_det
+uv run rimsight-train-ball --model yolo26n.pt --data datasets/ball_det/data.yaml --epochs 120
 ```
-
-会在输出目录生成标注后的图片及 `predictions.json`，每个检测框包含：
-- `corners_xy`：篮板 4 角点像素坐标（`top_left`, `top_right`, `bottom_right`, `bottom_left`）
-- `hoop_target_geom_xy`：由底部中心向上偏移 `offset_ratio` 推算的篮筐目标点（推荐用于投篮瞄准）
-- `hoop_target_pred_xy`：模型关键点分支直接回归的篮筐目标点
-
----
-
-## 作为 Python 库在其他项目中调用
-
-支持直接通过 `uv add` 或 `uv pip install` 引入本仓库：
-
-```python
-import cv2
-from rimsight import RimSightDetector, HoopTracker, draw_detections
-
-detector = RimSightDetector(offset_ratio=0.20, conf=0.45)  # 自动加载打包权重并启用几何过滤
-tracker = HoopTracker(min_hits=2, max_missed=5)            # 多帧确认 + One-Euro 角点稳像
-
-frame = cv2.imread("court.jpg")
-raw_dets = detector.detect(frame)
-dets = tracker.update(raw_dets, offset_ratio=0.20)
-
-for det in dets:
-    hx, hy = det.hoop_target  # 篮筐目标像素坐标 (x, y)
-    corners = det.corners_xy  # shape (4, 2): [TL, TR, BR, BL]
-    print(f"id={det.track_id}, conf={det.conf:.2f}, hoop=({hx:.1f}, {hy:.1f})")
-```
-
----
-
-## 重新转换数据集与微调训练
-
-本仓库默认不通过 Git 追踪数据集目录（已在 `.gitignore` 中排除）。如需重新准备数据或加入真实场地数据进行微调：
-
-```bash
-# 1. 将 Roboflow 篮板多边形标注转换为 YOLO26-Pose 5 关键点数据集
-#    支持去重、16:9 多尺度增广、真实背景负样本 (--bg-dir) 与矩形干扰硬负样本 (--hard-negatives)
-uv run rimsight-prepare \
-  --src Backboard-Segmentation.v1i.yolo26 \
-  --dst datasets/hoop_pose \
-  --offset-ratio 0.20 \
-  --bg-dir datasets/bg_train \
-  --max-bg 65 \
-  --hard-negatives 30
-
-# 2. 基于 yolo26s-pose.pt 微调（已配置紧致 kpt_oks_sigmas 与无 corner erasing 增强）
-uv run rimsight-train --model yolo26s-pose.pt --data datasets/hoop_pose/data.yaml --epochs 160 --batch 16
-```
-
-训练完成后将最优权重 **`best.pt`** 复制覆盖到 `weights/rimsight-yolo26s-pose.pt` 即可更新默认推理模型。
 
 ---
 
@@ -132,18 +122,24 @@ uv run rimsight-train --model yolo26s-pose.pt --data datasets/hoop_pose/data.yam
 
 ```text
 rimsight/
-├── pyproject.toml                     # 包元数据、依赖与 CLI 入口定义
-├── uv.lock                            # 跨平台锁定依赖文件
-├── .python-version                    # 默认 Python 版本 (3.12)
+├── pyproject.toml                     # 包元数据、可选 zed extra、CLI 入口
+├── uv.lock                            # 跨平台依赖锁定
+├── configs/rimsight.yaml              # 实物尺寸、3D 解算、跟踪、网络与录制配置
+├── docs/PROTOCOL.md                   # 跨项目通信协议、RPC、录制与 Web API 文档
 ├── weights/
-│   └── rimsight-yolo26s-pose.pt       # 微调完成的默认权重（随包分发）
+│   ├── rimsight-yolo26s-pose.pt       # 篮板 4 角点 + 根部关键点模型
+│   └── rimsight-ball-yolo26n.pt       # 轻量篮球检测模型
 └── src/rimsight/
-    ├── __init__.py                    # Python API 导出
-    ├── camera.py                      # 跨平台摄像头枚举与智能选择（跳过 iPhone 隔空 / OBS）
-    ├── detector.py                    # 核心检测器、几何校验、目标点计算、设备/权重自动定位
-    ├── tracker.py                     # 多帧跟踪确认、单角点跳变抑制与 One-Euro 滤波
-    ├── live.py                        # rimsight-live 实时摄像头/视频 CLI
-    ├── predict.py                     # rimsight-predict 批量图片推理 CLI
-    ├── prepare.py                     # rimsight-prepare 数据集格式转换与负样本构建 CLI
-    └── train.py                       # rimsight-train 微调训练 CLI
+    ├── config.py                      # YAML 配置数据模型与热更新/原子写回
+    ├── sources/                       # 解耦采集层 (OpenCV / 惰性 ZED 2i / Replay)
+    ├── detector.py / tracker.py       # 篮板检测、几何校验与 2D 稳像
+    ├── ball.py                        # 篮球检测、遮挡补全与高动态 2D 卡尔曼
+    ├── geometry3d.py / depth_solver.py# robot_z_up 坐标转换、PnP、透明板 RANSAC 与深度解算
+    ├── tracker3d.py / pipeline.py     # 3D 刚体/球体跟踪与统一 Scene3DPipeline
+    ├── publishers.py / recorder.py    # ZMQ PUB / UDP 广播与异步录制器
+    ├── service.py / server.py         # 多线程后台服务与 rimsight-server 守护入口
+    ├── web.py / web_static/           # FastAPI + 二进制 WebSocket 与 Canvas 现代 Web 前端
+    ├── listen.py / ctl.py             # 订阅监听与远程控制 CLI
+    ├── live.py / predict.py           # 本地实时调试与批量推理 CLI
+    └── export_trt.py                  # TensorRT FP16 导出工具
 ```

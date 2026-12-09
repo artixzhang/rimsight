@@ -97,6 +97,80 @@ class SceneFrame:
             payload["recording"] = recording
         return payload
 
+    def to_web_overlay(self, seq: int, *, fps: float, recording: dict[str, Any]) -> dict[str, Any]:
+        """Structured frame payload for Web Canvas vector rendering (zero server-side pixel drawing)."""
+        base = self.to_mocap_payload(seq, recording=recording)
+        base["fps"] = round(float(fps), 1)
+        base["image_size"] = [int(self.intrinsics.width), int(self.intrinsics.height)]
+        base["hoops_2d"] = [
+            {
+                "id": int(h.track_id) if h.track_id is not None else idx + 1,
+                "conf": round(float(h.conf), 3),
+                "corners_xy": [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in h.corners_xy[:4]],
+                "hoop_geom_xy": [round(float(h.hoop_target_geom_xy[0]), 1), round(float(h.hoop_target_geom_xy[1]), 1)],
+            }
+            for idx, h in enumerate(self.hoops_2d)
+        ]
+        base["balls_2d"] = [
+            {
+                "id": int(b.track_id) if b.track_id is not None else 101 + idx,
+                "conf": round(float(b.conf), 3),
+                "center_xy": [round(float(b.center_xy[0]), 1), round(float(b.center_xy[1]), 1)],
+                "radius_px": round(float(b.radius_px), 1),
+                "occluded": bool(b.occluded),
+                "predicted": bool(b.predicted),
+            }
+            for idx, b in enumerate(self.balls_2d)
+        ]
+        base["rigid_bodies_vis"] = [
+            {
+                **rb.to_dict(),
+                "rim_ring_2d": (
+                    [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in rb.rim_ring_2d_px]
+                    if rb.rim_ring_2d_px is not None
+                    else None
+                ),
+                "net_ring_2d": (
+                    [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in rb.net_ring_2d_px]
+                    if rb.net_ring_2d_px is not None
+                    else None
+                ),
+                "bracket_2d": (
+                    [
+                        [[round(float(bar[0, 0]), 1), round(float(bar[0, 1]), 1)], [round(float(bar[1, 0]), 1), round(float(bar[1, 1]), 1)]]
+                        for bar in rb.bracket_2d_px
+                    ]
+                    if rb.bracket_2d_px is not None
+                    else None
+                ),
+                "rim_center_2d": (
+                    [round(float(rb.rim_center_2d_px[0]), 1), round(float(rb.rim_center_2d_px[1]), 1)]
+                    if rb.rim_center_2d_px is not None
+                    else None
+                ),
+                "axes_2d": (
+                    [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in rb.axes_2d_px]
+                    if rb.axes_2d_px is not None
+                    else None
+                ),
+            }
+            for rb in self.rigid_bodies
+            if rb.valid
+        ]
+        base["markers_vis"] = [
+            {
+                **mk.to_dict(),
+                "center_2d": (
+                    [round(float(mk.center_2d_px[0]), 1), round(float(mk.center_2d_px[1]), 1)]
+                    if mk.center_2d_px is not None
+                    else None
+                ),
+            }
+            for mk in self.markers
+            if mk.valid
+        ]
+        return base
+
 
 def colorize_depth_m(
     depth_m: np.ndarray,
@@ -177,7 +251,26 @@ class Scene3DPipeline:
         self.ball_3d_tracker.reset()
 
     def sync_from_config(self) -> None:
-        """Apply live configuration edits (from CLI hotkeys or Web UI) to trackers without reloading models."""
+        """Apply live configuration edits (from CLI hotkeys or Web UI) without restarting."""
+        if self.hoop_detector is None and self.cfg.detection.mode in ("both", "hoop"):
+            self.hoop_detector = HoopDetector(
+                weights=self.cfg.detection.hoop_weights,
+                device=self.cfg.detection.device,
+                conf=self.cfg.detection.hoop_conf,
+                imgsz=self.cfg.detection.imgsz,
+                offset_ratio=self.cfg.physical.effective_hoop_offset_ratio,
+                min_kpt_conf=self.cfg.detection.hoop_min_kpt_conf,
+            )
+            self.active_device = self.hoop_detector.device
+        if self.ball_detector is None and self.cfg.detection.mode in ("both", "ball"):
+            self.ball_detector = BallDetector(
+                weights=self.cfg.detection.ball_weights,
+                device=self.cfg.detection.device,
+                conf=self.cfg.detection.ball_conf,
+                imgsz=self.cfg.detection.imgsz,
+                occlusion_completion=self.cfg.solver.occlusion_completion,
+            )
+            self.active_device = self.ball_detector.device
         self.ball_tracker.enabled = self.cfg.tracking.ball_kalman_enabled
         self.ball_tracker.config.occlusion_completion = self.cfg.solver.occlusion_completion
         self.rb_tracker.enabled = self.cfg.tracking.hoop_3d_smooth_enabled
