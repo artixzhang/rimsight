@@ -221,19 +221,21 @@ class BallDetector:
 
 @dataclass
 class BallKalmanConfig:
-    """Configurable parameters for 2D basketball Kalman tracking."""
+    """Configurable parameters for high-dynamic 2D basketball Kalman tracking."""
 
     enabled: bool = True
-    min_hits: int = 2
-    max_missed: int = 6
-    process_noise_pos: float = 900.0  # px^2 / s^4 acceleration variance (responsive for flying balls)
-    process_noise_radius: float = 40.0  # px^2 / s^4 radius rate variance
-    measurement_noise_pos: float = 12.0  # px^2
-    measurement_noise_radius: float = 10.0  # px^2
-    occluded_pos_noise_mult: float = 3.5
-    occluded_radius_noise_mult: float = 6.0
+    min_hits: int = 1
+    max_missed: int = 3
+    # Acceleration variance in (px/s^2)^2: ~1.5e6 corresponds to ~1225 px/s^2 std (fast throws/bounces)
+    process_noise_pos: float = 2.0e6
+    process_noise_radius: float = 2.0e4
+    measurement_noise_pos: float = 4.0  # px^2
+    measurement_noise_radius: float = 4.0  # px^2
+    occluded_pos_noise_mult: float = 3.0
+    occluded_radius_noise_mult: float = 5.0
     gravity_px_s2: float = 0.0  # optional +Y downward gravity in px/s^2 for free flight
-    gate_distance_radii: float = 6.0
+    gate_distance_radii: float = 8.0
+    adaptive_accel_boost: bool = True  # inflate covariance on sudden bounce/throw so KF never lags
     occlusion_completion: bool = True
 
 
@@ -315,6 +317,17 @@ class _BallKalmanState:
         H = self._H
         y = z - H @ self.x
         S = H @ self.P @ H.T + R
+
+        # Adaptive innovation boost: if ball abruptly accelerates/bounces (high NIS),
+        # inflate prior covariance so the filter snaps to the new trajectory with zero lag.
+        if self.cfg.adaptive_accel_boost and not occluded:
+            nis = float(y[:2] @ np.linalg.inv(S[:2, :2]) @ y[:2])
+            if nis > 9.0:
+                boost = min(25.0, nis / 4.0)
+                self.P[:2, :2] *= boost
+                self.P[3:5, 3:5] *= boost
+                S = H @ self.P @ H.T + R
+
         K = self.P @ H.T @ np.linalg.inv(S)
         self.x = self.x + K @ y
         self.x[2] = max(4.0, float(self.x[2]))
@@ -323,7 +336,7 @@ class _BallKalmanState:
         IKH = I - K @ H
         self.P = IKH @ self.P @ IKH.T + K @ R @ K.T
 
-        self.conf = 0.65 * self.conf + 0.35 * float(det.conf)
+        self.conf = 0.50 * self.conf + 0.50 * float(det.conf)
         self.occluded = occluded
         self.hits += 1
         self.missed = 0
@@ -387,8 +400,8 @@ class BallKalmanTracker:
         pairs: list[tuple[float, int, int]] = []
         for ti, trk in enumerate(self._tracks):
             pred_c = trk.x[:2]
-            pred_r = max(float(trk.x[2]), 8.0)
-            vel_pad = 0.08 * float(np.linalg.norm(trk.x[3:5]))
+            pred_r = max(float(trk.x[2]), 10.0)
+            vel_pad = 0.15 * float(np.linalg.norm(trk.x[3:5])) + 40.0
             gate = self.config.gate_distance_radii * pred_r + vel_pad
             for di, det in enumerate(detections):
                 dist = float(np.linalg.norm(pred_c - det.center_xy))

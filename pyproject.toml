@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rimsight"
-version = "0.3.0"
+version = "0.4.0"
 description = "RimSight: YOLO26 basketball backboard, hoop & ball detector for shooting robotics (Linux CUDA / Jetson Orin / macOS MPS / CPU)"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -35,6 +35,7 @@ packages = ["src/rimsight"]
 [tool.hatch.build.targets.sdist]
 include = [
     "src/rimsight",
+    "configs/rimsight.yaml",
     "weights/rimsight-yolo26s-pose.pt",
     "weights/rimsight-ball-yolo26n.pt",
     "README.md",

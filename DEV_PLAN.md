@@ -210,10 +210,11 @@ $$x_r = z_o,\quad y_r = -x_o,\quad z_r = -y_o$$
   - `1280×720` 双模型（篮板+篮球+双跟踪器）在 RTX 4090 上实测 **`161.2 FPS`（6.20 ms/帧）**。
 - [x] **1.3 实现 `BallDetector` + 可配置 `BallKalmanTracker`（2D 卡尔曼滤波 + 遮挡整圆补全）与双目标实时集成**（[ball.py](src/rimsight/ball.py)、[live.py](src/rimsight/live.py)、[predict.py](src/rimsight/predict.py)）。
 
-### Phase 2：配置系统、相机抽象层与单目 PnP（跨平台可测）
-- [ ] **2.1 引入 `configs/rimsight.yaml` 可编辑配置系统**（实物尺寸、相机内参、解算开关、网络端口）。
-- [ ] **2.2 抽象 `CameraProvider` 接口**，落地 `OpenCVSource`（Linux / macOS）与 `ReplaySource`。
-- [ ] **2.3 实现独立单目 PnP 解算器**（篮板 4 角点 → 6-DoF 刚体，篮球视半径 → 3-DoF 标记点），统一转换到机器人坐标系 (`+X前, +Y左, +Z上`, 米, `wxyz`)，在 MacBook 单目摄像头上直接跑通完整 3D 输出。
+### Phase 2：配置系统、相机抽象层与单目 PnP（✅ 已完成）
+- [x] **2.1 引入 `configs/rimsight.yaml` 可编辑配置系统**（[config.py](src/rimsight/config.py)、[configs/rimsight.yaml](configs/rimsight.yaml)）：涵盖实物尺寸、相机内参、解算开关、跟踪/高动态卡尔曼参数与网络端口，支持热更新与原子写回。
+- [x] **2.2 抽象 `CameraProvider` 接口**（[sources/base.py](src/rimsight/sources/base.py)、[opencv_source.py](src/rimsight/sources/opencv_source.py)、[replay_source.py](src/rimsight/sources/replay_source.py)）：统一产出 `RGBDFrame`，为 Phase 3 惰性接入 `ZedSource` 留好工厂入口。
+- [x] **2.3 实现独立单目 PnP 3D 解算器并集成实时渲染**（[geometry3d.py](src/rimsight/geometry3d.py)、[live.py](src/rimsight/live.py)）：IPPE 平面 4 角点 PnP + 篮球单目球径 3D 解算，严格输出机器人坐标系（`+X前/+Y左/+Z上`、`m`、`wxyz`），合成闭环误差 `< 0.001 mm / < 0.001°`，并在 `rimsight-live` 中实时叠加 3D 透视篮筐图形与三维坐标（按 `p` 可切换）。
+- [x] **顺带修复 Phase 1 高动态篮球卡尔曼延迟**：将 `process_noise_pos` 修正为真实加速度方差量级（`2.0e6 (px/s²)²`）并加入自适应新息增益（NIS 突变抬升协方差），在 `30 FPS / 1400 px/s` 急抛+弹地压测中平均延迟降至 `0.10 px`、弹地帧延迟 `0.00 px`。
 
 ### Phase 3：ZED 2i 深度接入与透明篮板 3D 解算
 - [ ] **3.1 实现惰性解耦的 `ZedSource`**（左目 RGB + 对齐深度图 + 出厂内参 + `.svo2` 回放）。

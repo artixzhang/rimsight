@@ -1,0 +1,72 @@
+# RimSight runtime & physical dimension configuration.
+# World frame: camera robot_z_up (+X forward, +Y left, +Z up), units: meters (m), quat: wxyz.
+# Edit physical dimensions directly on-site when switching between standard & lab backboards.
+
+camera:
+  backend: opencv          # opencv | zed | replay
+  source: auto             # auto | camera index (e.g. "0") | video/replay path
+  camera_name: null        # optional substring match, e.g. "FaceTime" or "USB"
+  prefer: builtin          # builtin | external
+  width: 1280
+  height: 720
+  fps: 60
+  mirror: false
+  zed_depth_mode: NEURAL   # PERFORMANCE | QUALITY | ULTRA | NEURAL | NEURAL_PLUS
+  intrinsics:
+    fx: 0.0                # set > 0 if calibrated; otherwise estimated from hfov_deg
+    fy: 0.0
+    cx: 0.0
+    cy: 0.0
+    hfov_deg: 68.0
+    dist_coeffs: [0.0, 0.0, 0.0, 0.0, 0.0]
+
+physical:
+  backboard_width_m: 1.80        # 篮板物理宽度 (m)，FIBA/NBA 标准 1.80m，实验室小篮板可实测修改
+  backboard_height_m: 1.05       # 篮板物理高度 (m)，FIBA/NBA 标准 1.05m
+  rim_height_from_bottom_m: 0.15 # 篮圈平面距离篮板底边的物理高度 (m)，FIBA 标准 0.15m；设为 null 则回退按 hoop_offset_ratio 计算
+  hoop_offset_ratio: 0.143       # 比例回退项（底边到顶边比例），用于纯 2D 或不依赖尺寸的纯深度模式
+  rim_center_offset_m: 0.375     # 篮筐圆心相对篮板正面的垂直外伸距离 (m)（连接件 0.15m + 篮圈半径 0.225m）
+  rim_radius_m: 0.225            # 篮圈半径 (m)，标准直径 45cm
+  ball_radius_m: 0.123           # 篮球半径 (m)，标准 7 号球直径 ~24.6cm
+
+solver:
+  mode: auto                  # auto | pnp_only | depth_only | hybrid
+  depth_enabled: true         # use depth map when CameraProvider supplies depth_m (e.g. ZED 2i)
+  pnp_enabled: true           # enable monocular PnP using physical dimensions
+  use_physical_size_prior: true  # fuse physical dimensions in depth mode & occlusion completion
+  occlusion_completion: true
+  min_depth_m: 0.35
+  max_depth_m: 15.0
+
+detection:
+  mode: both                  # both | hoop | ball
+  hoop_weights: null
+  ball_weights: null
+  device: auto                # auto (CUDA -> MPS -> CPU) | "0" | "mps" | "cpu"
+  imgsz: 640
+  hoop_conf: 0.45
+  hoop_min_kpt_conf: 0.40
+  ball_conf: 0.35
+
+tracking:
+  hoop_smooth_enabled: true
+  hoop_min_hits: 2
+  hoop_max_missed: 5
+  ball_kalman_enabled: true
+  ball_min_hits: 1
+  ball_max_missed: 3
+  ball_process_noise_pos: 2000000.0
+  ball_measurement_noise_pos: 4.0
+  ball_gravity_px_s2: 0.0
+  ball_adaptive_accel_boost: true
+
+network:
+  zmq_enabled: true
+  zmq_bind: "*"
+  zmq_port: 5560
+  udp_enabled: false
+  udp_host: "255.255.255.255"
+  udp_port: 9000
+  web_enabled: true
+  web_host: "0.0.0.0"
+  web_port: 8080

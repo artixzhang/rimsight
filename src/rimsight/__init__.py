@@ -1,4 +1,4 @@
-"""RimSight: YOLO26 basketball backboard corners, hoop target & basketball detector."""
+"""RimSight: YOLO26 basketball backboard, hoop & ball 2D/3D perception toolkit."""
 
 from .ball import (
     DEFAULT_BALL_WEIGHT_NAME,
@@ -18,6 +18,18 @@ from .camera import (
     rank_cameras,
     resolve_camera_source,
 )
+from .config import (
+    CameraConfig,
+    CameraIntrinsicsConfig,
+    DetectionConfig,
+    NetworkConfig,
+    PhysicalConfig,
+    RimSightConfig,
+    SolverConfig,
+    TrackingConfig,
+    load_config,
+    save_config,
+)
 from .detector import (
     CORNER_NAMES,
     DEFAULT_OFFSET_RATIO,
@@ -32,36 +44,84 @@ from .detector import (
     select_device,
     validate_backboard_quad,
 )
+from .geometry3d import (
+    IDENTITY_QUAT_WXYZ,
+    T_OPT_TO_ROBOT,
+    Marker3D,
+    RigidBody3D,
+    draw_3d_overlays,
+    optical_to_robot_point,
+    quat_wxyz_to_rot_matrix,
+    robot_to_optical_point,
+    rot_matrix_to_quat_wxyz,
+    solve_backboard_pnp,
+    solve_ball_monocular,
+)
+from .sources import (
+    CameraIntrinsics,
+    CameraProvider,
+    OpenCVSource,
+    ReplaySource,
+    RGBDFrame,
+    create_camera_source,
+)
 from .tracker import HoopTracker, OneEuroFilter
 
 __all__ = [
     "CORNER_NAMES",
     "DEFAULT_BALL_WEIGHT_NAME",
     "DEFAULT_OFFSET_RATIO",
+    "IDENTITY_QUAT_WXYZ",
+    "T_OPT_TO_ROBOT",
     "BallDetection",
     "BallDetector",
     "BallKalmanConfig",
     "BallKalmanTracker",
+    "CameraConfig",
     "CameraInfo",
-    "RimDetection",
-    "RimSightDetector",
+    "CameraIntrinsics",
+    "CameraIntrinsicsConfig",
+    "CameraProvider",
+    "DetectionConfig",
     "HoopDetection",
     "HoopDetector",
     "HoopTracker",
+    "Marker3D",
+    "NetworkConfig",
     "OneEuroFilter",
+    "OpenCVSource",
+    "PhysicalConfig",
+    "RGBDFrame",
+    "ReplaySource",
+    "RigidBody3D",
+    "RimDetection",
+    "RimSightConfig",
+    "RimSightDetector",
+    "SolverConfig",
+    "TrackingConfig",
     "classify_camera",
     "compute_hoop_from_corners",
+    "create_camera_source",
+    "draw_3d_overlays",
     "draw_ball_detections",
     "draw_detections",
     "estimate_ball_circle",
     "list_cameras",
+    "load_config",
     "open_video_capture",
+    "optical_to_robot_point",
     "order_quad_corners",
+    "quat_wxyz_to_rot_matrix",
     "rank_cameras",
     "resolve_camera_source",
     "resolve_default_ball_weights",
     "resolve_default_weights",
+    "robot_to_optical_point",
+    "rot_matrix_to_quat_wxyz",
+    "save_config",
     "select_device",
+    "solve_backboard_pnp",
+    "solve_ball_monocular",
     "validate_backboard_quad",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"
