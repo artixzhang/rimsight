@@ -33,7 +33,12 @@ class SceneFrame:
     rigid_bodies: list[RigidBody3D] = field(default_factory=list)
     markers: list[Marker3D] = field(default_factory=list)
 
-    def to_mocap_payload(self, seq: int) -> dict[str, Any]:
+    def to_mocap_payload(
+        self,
+        seq: int,
+        *,
+        recording: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Build a RoboJuDo / NOKOV-semantic JSON payload (camera robot_z_up, meters, wxyz)."""
         ts = float(self.timestamp_s)
         basket_rb = next((rb for rb in self.rigid_bodies if rb.valid), None)
@@ -69,7 +74,7 @@ class SceneFrame:
             }
         )
 
-        return {
+        payload: dict[str, Any] = {
             "schema_version": 1,
             "frame": "camera",
             "axes": "robot_z_up",
@@ -88,6 +93,9 @@ class SceneFrame:
             "ball_status": "valid" if ball_mk is not None else "missing",
             "ball": ball_entry,
         }
+        if recording is not None:
+            payload["recording"] = recording
+        return payload
 
 
 def colorize_depth_m(

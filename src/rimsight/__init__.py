@@ -24,12 +24,14 @@ from .config import (
     DetectionConfig,
     NetworkConfig,
     PhysicalConfig,
+    RecordingConfig,
     RimSightConfig,
     SolverConfig,
     TrackingConfig,
     load_config,
     save_config,
 )
+from .ctl import send_control_request
 from .depth_solver import (
     solve_backboard_3d,
     solve_backboard_depth,
@@ -64,6 +66,9 @@ from .geometry3d import (
     solve_ball_monocular,
 )
 from .pipeline import Scene3DPipeline, SceneFrame, colorize_depth_m
+from .publishers import DataPublisher, PublisherHub, UdpPublisher, ZmqPublisher
+from .recorder import AsyncRecorder
+from .service import RimSightService
 from .sources import (
     CameraIntrinsics,
     CameraProvider,
@@ -82,6 +87,7 @@ __all__ = [
     "DEFAULT_OFFSET_RATIO",
     "IDENTITY_QUAT_WXYZ",
     "T_OPT_TO_ROBOT",
+    "AsyncRecorder",
     "Ball3DKalmanConfig",
     "Ball3DKalmanTracker",
     "BallDetection",
@@ -93,6 +99,7 @@ __all__ = [
     "CameraIntrinsics",
     "CameraIntrinsicsConfig",
     "CameraProvider",
+    "DataPublisher",
     "DetectionConfig",
     "HoopDetection",
     "HoopDetector",
@@ -102,18 +109,23 @@ __all__ = [
     "OneEuroFilter",
     "OpenCVSource",
     "PhysicalConfig",
+    "PublisherHub",
     "RGBDFrame",
+    "RecordingConfig",
     "ReplaySource",
     "RigidBody3D",
     "RigidBody3DTracker",
     "RimDetection",
     "RimSightConfig",
     "RimSightDetector",
+    "RimSightService",
     "Scene3DPipeline",
     "SceneFrame",
     "SolverConfig",
     "TrackingConfig",
+    "UdpPublisher",
     "ZedSource",
+    "ZmqPublisher",
     "classify_camera",
     "colorize_depth_m",
     "compute_hoop_from_corners",
@@ -136,6 +148,7 @@ __all__ = [
     "rot_matrix_to_quat_wxyz",
     "save_config",
     "select_device",
+    "send_control_request",
     "solve_backboard_3d",
     "solve_backboard_depth",
     "solve_backboard_pnp",
@@ -144,4 +157,4 @@ __all__ = [
     "solve_ball_monocular",
     "validate_backboard_quad",
 ]
-__version__ = "0.5.0"
+__version__ = "0.6.0"

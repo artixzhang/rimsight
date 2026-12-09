@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rimsight"
-version = "0.5.0"
+version = "0.6.0"
 description = "RimSight: YOLO26 basketball backboard, hoop & ball detector for shooting robotics (Linux CUDA / Jetson Orin / macOS MPS / CPU)"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -13,6 +13,7 @@ dependencies = [
     "opencv-python>=4.8.0",
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
     "pyyaml>=6.0",
+    "pyzmq>=26.0.0",
     "torch>=2.2.0",
     "ultralytics>=8.4.0",
 ]
@@ -36,11 +37,14 @@ pyzed = [
 ]
 
 [project.scripts]
+rimsight-ctl = "rimsight.ctl:main"
 rimsight-export = "rimsight.export_trt:main"
+rimsight-listen = "rimsight.listen:main"
 rimsight-live = "rimsight.live:main"
 rimsight-predict = "rimsight.predict:main"
 rimsight-prepare = "rimsight.prepare:main"
 rimsight-prepare-ball = "rimsight.prepare_ball:main"
+rimsight-server = "rimsight.server:main"
 rimsight-train = "rimsight.train:main"
 rimsight-train-ball = "rimsight.train_ball:main"
 

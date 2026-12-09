@@ -223,9 +223,10 @@ $$x_r = z_o,\quad y_r = -x_o,\quad z_r = -y_o$$
   - **篮球深度射线补偿**：取球内圈 45% 核心第 30 百分位深度并沿单位视线补偿球半径（支持配置尺寸先验与无尺寸纯深度双模式），误差 `0.14 cm`，遮挡时反算真实像素半径补全整圆。
 - [x] **3.3 实现 3D 跟踪器、统一 `Scene3DPipeline` 与 TensorRT 导出**（[tracker3d.py](src/rimsight/tracker3d.py)、[pipeline.py](src/rimsight/pipeline.py)、[export_trt.py](src/rimsight/export_trt.py)、[live.py](src/rimsight/live.py)）：含 `RigidBody3DTracker`（One-Euro + 四元数 SLERP）、高动态 `Ball3DKalmanTracker`（60Hz 抛物线噪声压半至 `2.54 cm`）、`rimsight-live` 深度画中画（`d` 键）与 `rimsight-export` TensorRT FP16 导出工具。
 
-### Phase 4：后台数据发布服务与数据录制
-- [ ] **4.1 实现 `ZmqPublisher`（默认主发布器，兼容 RoboJuDo）与可选 `UdpPublisher`**，并提供轻量 Python 监听测试客户端。
-- [ ] **4.2 实现异步数据录制器（`Recorder`）**：低开销录制 3D JSONL 轨迹 + 原始/标注帧（及可选深度），便于事后精度分析与离线复现。
+### Phase 4：后台数据发布服务与数据录制（✅ 已完成）
+- [x] **4.1 实现 `ZmqPublisher`（默认主发布器，原生兼容 RoboJuDo）与可选 `UdpPublisher`**（[publishers.py](src/rimsight/publishers.py)、[service.py](src/rimsight/service.py)、[server.py](src/rimsight/server.py)、[listen.py](src/rimsight/listen.py)），新增 ZMQ `REP` 远程控制 RPC（`5561` 端口）与 `rimsight-ctl` 命令行工具（[ctl.py](src/rimsight/ctl.py)）。
+- [x] **4.2 实现异步数据录制器（`AsyncRecorder`）**（[recorder.py](src/rimsight/recorder.py)）：后台独立写线程零阻塞录制 `frames.jsonl` + `video.mp4` + 可选 `rgbd/*.npz`（可直接由 `ReplaySource` 离线回放），并在广播帧中嵌入轻量 `recording` 状态块。
+- [x] **4.3 编写跨项目网络协议与调用规范文档**：[docs/PROTOCOL.md](docs/PROTOCOL.md)（完整覆盖坐标系/单位/四元数、数据包字段、远程控制 RPC、录制目录结构及 Python/C++ 客户端示例），并直接用 `RoboJuDo` 的 `ZmqJsonClient` 通过端到端联调测试。
 
 ### Phase 5：局域网 Headless Web 可视化与配置前端
 - [ ] **5.1 后端 FastAPI + WebSocket 服务**（独立端口，无客户端零渲染开销，支持热更新配置并写回 YAML）。

@@ -1,0 +1,343 @@
+"""Headless multi-threaded RimSight background publishing, recording, and remote-control service."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import zmq
+
+from .ball import draw_ball_detections
+from .config import RimSightConfig, save_config
+from .detector import describe_device, draw_detections
+from .geometry3d import draw_3d_overlays
+from .pipeline import Scene3DPipeline, SceneFrame
+from .publishers import PublisherHub
+from .recorder import AsyncRecorder
+from .sources import CameraProvider, RGBDFrame, create_camera_source
+
+
+class RimSightService:
+    """Decoupled >=50 Hz capture -> 3D perception -> ZMQ/UDP broadcast -> async record -> RPC control service."""
+
+    def __init__(
+        self,
+        cfg: RimSightConfig,
+        *,
+        config_path: Path | None = None,
+        provider: CameraProvider | None = None,
+        pipeline: Scene3DPipeline | None = None,
+        on_frame: Callable[[RGBDFrame, SceneFrame, dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.config_path = config_path
+        self._external_provider = provider
+        self.provider: CameraProvider | None = provider
+        self.pipeline: Scene3DPipeline | None = pipeline
+        self.publishers = PublisherHub(cfg.network)
+        self.recorder = AsyncRecorder(cfg.recording)
+        self._on_frame = on_frame
+
+        self._stop_event = threading.Event()
+        self._cfg_lock = threading.RLock()
+        self._mailbox_cond = threading.Condition()
+        self._latest_rgbd: RGBDFrame | None = None
+        self._capture_eof: bool = False
+
+        self._state_lock = threading.Lock()
+        self._latest_scene: SceneFrame | None = None
+        self._latest_payload: dict[str, Any] | None = None
+        self._latest_color_bgr: Any = None
+        self._latest_depth_m: Any = None
+        self._seq: int = 0
+        self._smooth_fps: float = 0.0
+        self._started_at: float = 0.0
+
+        self._capture_thread: threading.Thread | None = None
+        self._infer_thread: threading.Thread | None = None
+        self._control_thread: threading.Thread | None = None
+
+    @property
+    def control_endpoint(self) -> str | None:
+        if not self.cfg.network.control_enabled:
+            return None
+        return f"zmq-rep+tcp://{self.cfg.network.control_bind}:{self.cfg.network.control_port}"
+
+    def start(self) -> None:
+        """Open camera, models, publishers, optional auto-recording, and start worker threads."""
+        self._stop_event.clear()
+        self._capture_eof = False
+        self._latest_rgbd = None
+        self._seq = 0
+        self._smooth_fps = 0.0
+        self._started_at = time.time()
+
+        if self.pipeline is None:
+            self.pipeline = Scene3DPipeline(self.cfg)
+        if self.provider is None:
+            self.provider = create_camera_source(self.cfg.camera)
+        self.provider.open()
+        self.publishers.open()
+
+        if self.cfg.recording.auto_start:
+            self.start_recording()
+
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop, name="rimsight-capture", daemon=True
+        )
+        self._infer_thread = threading.Thread(
+            target=self._infer_loop, name="rimsight-infer", daemon=True
+        )
+        self._capture_thread.start()
+        self._infer_thread.start()
+
+        if self.cfg.network.control_enabled:
+            self._control_thread = threading.Thread(
+                target=self._control_loop, name="rimsight-control", daemon=True
+            )
+            self._control_thread.start()
+
+    def stop(self) -> None:
+        """Gracefully stop all threads, flush active recordings, and release sockets/camera."""
+        self._stop_event.set()
+        with self._mailbox_cond:
+            self._mailbox_cond.notify_all()
+
+        for th in (self._capture_thread, self._infer_thread, self._control_thread):
+            if th is not None and th.is_alive():
+                th.join(timeout=3.0)
+
+        if self.recorder.active:
+            self.recorder.stop()
+        self.publishers.close()
+        if self.provider is not None:
+            self.provider.close()
+            if self._external_provider is None:
+                self.provider = None
+
+    def wait_until_done(self) -> None:
+        """Block until stopped via signal/stop() or finite replay stream reaches EOF."""
+        while not self._stop_event.is_set():
+            if self._infer_thread is not None and not self._infer_thread.is_alive():
+                break
+            time.sleep(0.1)
+
+    def get_status(self) -> dict[str, Any]:
+        with self._state_lock:
+            seq = self._seq
+            fps = self._smooth_fps
+            latest = self._latest_payload
+        with self._cfg_lock:
+            mode = self.cfg.detection.mode
+            solver = self.cfg.solver.mode
+        return {
+            "ok": True,
+            "running": not self._stop_event.is_set(),
+            "uptime_s": round(max(0.0, time.time() - self._started_at), 2) if self._started_at else 0.0,
+            "fps": round(fps, 2),
+            "seq": int(seq),
+            "camera": self.provider.label if self.provider is not None else None,
+            "device": describe_device(self.pipeline.active_device) if self.pipeline is not None else None,
+            "detection_mode": mode,
+            "solver_mode": solver,
+            "endpoints": self.publishers.endpoints,
+            "control_endpoint": self.control_endpoint,
+            "recording": self.recorder.status(),
+            "basket_status": latest.get("basket_status") if latest else "missing",
+            "ball_status": latest.get("ball_status") if latest else "missing",
+        }
+
+    def get_latest_snapshot(self) -> tuple[Any, Any, SceneFrame | None, dict[str, Any] | None]:
+        """Thread-safe snapshot of latest (color_bgr, depth_m, SceneFrame, payload) for Web UI."""
+        with self._state_lock:
+            return (
+                self._latest_color_bgr,
+                self._latest_depth_m,
+                self._latest_scene,
+                self._latest_payload,
+            )
+
+    def start_recording(
+        self,
+        *,
+        tag: str | None = None,
+        record_video: bool | None = None,
+        record_annotated: bool | None = None,
+        record_rgbd: bool | None = None,
+        rgbd_stride: int | None = None,
+    ) -> dict[str, Any]:
+        with self._cfg_lock:
+            cfg_snap = self.cfg.to_dict()
+        fps = self.provider.fps if self.provider is not None else float(self.cfg.camera.fps or 30.0)
+        cam_label = self.provider.label if self.provider is not None else ""
+        return self.recorder.start(
+            tag=tag,
+            record_video=record_video,
+            record_annotated=record_annotated,
+            record_rgbd=record_rgbd,
+            rgbd_stride=rgbd_stride,
+            fps=fps,
+            config_snapshot=cfg_snap,
+            camera_label=cam_label,
+        )
+
+    def stop_recording(self) -> dict[str, Any]:
+        return self.recorder.stop()
+
+    def patch_config(self, patch: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(patch, dict):
+            return {"ok": False, "error": "patch must be a JSON object"}
+        with self._cfg_lock:
+            self.cfg.apply_patch(patch)
+            if self.pipeline is not None:
+                self.pipeline.sync_from_config()
+            updated = self.cfg.to_dict()
+        return {"ok": True, "config": updated}
+
+    def save_current_config(self, path: str | None = None) -> dict[str, Any]:
+        target = Path(path).expanduser() if path else (self.config_path or Path("configs/rimsight.yaml"))
+        with self._cfg_lock:
+            saved = save_config(self.cfg, target)
+        return {"ok": True, "path": str(saved)}
+
+    def handle_control_request(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch a JSON control RPC request (shared by ZMQ REP and Phase 5 Web REST API)."""
+        if not isinstance(req, dict):
+            return {"ok": False, "error": "request must be a JSON object"}
+        cmd = str(req.get("cmd", "")).strip().lower()
+
+        if cmd == "ping":
+            return {"ok": True, "pong": True, "timestamp": time.time()}
+        if cmd == "status":
+            return self.get_status()
+        if cmd == "record_start":
+            return self.start_recording(
+                tag=req.get("tag"),
+                record_video=req.get("record_video"),
+                record_annotated=req.get("record_annotated"),
+                record_rgbd=req.get("record_rgbd"),
+                rgbd_stride=req.get("rgbd_stride"),
+            )
+        if cmd == "record_stop":
+            return self.stop_recording()
+        if cmd == "get_config":
+            with self._cfg_lock:
+                return {"ok": True, "config": self.cfg.to_dict()}
+        if cmd == "patch_config":
+            return self.patch_config(req.get("patch") or {})
+        if cmd == "save_config":
+            return self.save_current_config(req.get("path"))
+        if cmd == "reset_trackers":
+            if self.pipeline is not None:
+                with self._cfg_lock:
+                    self.pipeline.reset_trackers()
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown command '{cmd}'"}
+
+    def _capture_loop(self) -> None:
+        assert self.provider is not None
+        while not self._stop_event.is_set():
+            frame = self.provider.read()
+            if frame is None:
+                if self.provider.is_live:
+                    time.sleep(0.002)
+                    continue
+                with self._mailbox_cond:
+                    self._capture_eof = True
+                    self._mailbox_cond.notify_all()
+                break
+
+            with self._mailbox_cond:
+                self._latest_rgbd = frame
+                self._mailbox_cond.notify()
+
+    def _infer_loop(self) -> None:
+        assert self.pipeline is not None
+        last_t = time.perf_counter()
+
+        while not self._stop_event.is_set():
+            with self._mailbox_cond:
+                while self._latest_rgbd is None and not self._capture_eof and not self._stop_event.is_set():
+                    self._mailbox_cond.wait(timeout=0.1)
+                if self._stop_event.is_set():
+                    break
+                if self._latest_rgbd is None and self._capture_eof:
+                    break
+                rgbd = self._latest_rgbd
+                self._latest_rgbd = None
+
+            if rgbd is None:
+                continue
+
+            t0 = time.perf_counter()
+            with self._cfg_lock:
+                scene = self.pipeline.process(rgbd, timestamp_mono=t0)
+
+            rec_compact = self.recorder.compact_status()
+            payload = scene.to_mocap_payload(self._seq, recording=rec_compact)
+            self.publishers.publish(payload)
+
+            if self.recorder.active:
+                rec_color = None
+                if self.recorder.needs_annotated_frame:
+                    vis = draw_detections(rgbd.color_bgr, scene.hoops_2d, copy=True)
+                    vis = draw_ball_detections(vis, scene.balls_2d, copy=False)
+                    if scene.rigid_bodies or scene.markers:
+                        vis = draw_3d_overlays(vis, scene.rigid_bodies, scene.markers, copy=False)
+                    rec_color = vis
+                elif self.recorder.needs_raw_frame:
+                    rec_color = rgbd.color_bgr
+                self.recorder.push(
+                    payload,
+                    color_bgr=rec_color,
+                    depth_m=rgbd.depth_m,
+                    intrinsics=rgbd.intrinsics,
+                )
+
+            now = time.perf_counter()
+            dt = max(now - last_t, 1e-6)
+            last_t = now
+            inst_fps = 1.0 / dt
+            with self._state_lock:
+                self._seq += 1
+                self._smooth_fps = inst_fps if self._smooth_fps == 0.0 else 0.85 * self._smooth_fps + 0.15 * inst_fps
+                self._latest_scene = scene
+                self._latest_payload = payload
+                self._latest_color_bgr = rgbd.color_bgr
+                self._latest_depth_m = rgbd.depth_m
+
+            if self._on_frame is not None:
+                try:
+                    self._on_frame(rgbd, scene, payload)
+                except Exception:
+                    pass
+
+    def _control_loop(self) -> None:
+        ctx = zmq.Context()
+        sock = ctx.socket(zmq.REP)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.setsockopt(zmq.RCVTIMEO, 200)
+        sock.bind(f"tcp://{self.cfg.network.control_bind}:{self.cfg.network.control_port}")
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    raw = sock.recv()
+                except zmq.Again:
+                    continue
+                except zmq.ZMQError:
+                    break
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                    reply = self.handle_control_request(req)
+                except Exception as exc:
+                    reply = {"ok": False, "error": str(exc)}
+                try:
+                    sock.send(json.dumps(reply, ensure_ascii=False).encode("utf-8"))
+                except zmq.ZMQError:
+                    break
+        finally:
+            sock.close(0)
+            ctx.term()

@@ -112,12 +112,26 @@ class NetworkConfig:
     zmq_enabled: bool = True
     zmq_bind: str = "*"
     zmq_port: int = 5560
+    control_enabled: bool = True
+    control_bind: str = "*"
+    control_port: int = 5561
     udp_enabled: bool = False
     udp_host: str = "255.255.255.255"
     udp_port: int = 9000
     web_enabled: bool = True
     web_host: str = "0.0.0.0"
     web_port: int = 8080
+
+
+@dataclass
+class RecordingConfig:
+    output_dir: str = "recordings"
+    auto_start: bool = False
+    record_video: bool = True
+    record_annotated: bool = False
+    record_rgbd: bool = False
+    rgbd_stride: int = 1
+    max_queue_size: int = 128
 
 
 @dataclass
@@ -130,6 +144,7 @@ class RimSightConfig:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    recording: RecordingConfig = field(default_factory=RecordingConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,6 +165,7 @@ class RimSightConfig:
             detection=_construct_dataclass(DetectionConfig, data.get("detection")),
             tracking=_construct_dataclass(TrackingConfig, data.get("tracking")),
             network=_construct_dataclass(NetworkConfig, data.get("network")),
+            recording=_construct_dataclass(RecordingConfig, data.get("recording")),
         )
 
     def apply_patch(self, patch: dict[str, Any]) -> "RimSightConfig":
@@ -162,6 +178,7 @@ class RimSightConfig:
         self.detection = updated.detection
         self.tracking = updated.tracking
         self.network = updated.network
+        self.recording = updated.recording
         return self
 
 

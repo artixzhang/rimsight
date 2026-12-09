@@ -3,8 +3,9 @@ datasets/
 Backboard-Segmentation.v1i.yolo26/
 *.zip
 
-# Training runs & prediction outputs
+# Training runs, recordings & prediction outputs
 runs/
+recordings/
 snapshots/
 
 # Base pretrained weights (auto-downloaded by ultralytics when training)

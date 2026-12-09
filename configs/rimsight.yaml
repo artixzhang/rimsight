@@ -64,12 +64,24 @@ tracking:
   ball_adaptive_accel_boost: true
 
 network:
-  zmq_enabled: true
+  zmq_enabled: true           # 默认主数据广播通道（ZMQ PUB，兼容 RoboJuDo）
   zmq_bind: "*"
   zmq_port: 5560
-  udp_enabled: false
+  control_enabled: true       # 远程控制 RPC 通道（ZMQ REP：启停录制 / 查询状态 / 热更新配置）
+  control_bind: "*"
+  control_port: 5561
+  udp_enabled: false          # 可选轻量原生 UDP 广播/单播（默认关闭）
   udp_host: "255.255.255.255"
   udp_port: 9000
-  web_enabled: true
+  web_enabled: true           # Phase 5 局域网 Web 可视化与配置服务
   web_host: "0.0.0.0"
   web_port: 8080
+
+recording:
+  output_dir: recordings      # 录制数据保存根目录
+  auto_start: false           # 启动服务时是否自动开始录制
+  record_video: true          # 同步录制 MP4 视频
+  record_annotated: false     # true 录制叠加可视化画面，false 录制纯净原始 RGB 帧
+  record_rgbd: false          # 是否落盘 .npz RGB-D 原始帧（供 ReplaySource 离线重跑 3D 算法）
+  rgbd_stride: 1              # 每 N 帧落盘 1 帧 RGB-D（减少磁盘 IO）
+  max_queue_size: 128
