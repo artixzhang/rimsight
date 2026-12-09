@@ -50,14 +50,17 @@ detection:
 
 tracking:
   hoop_smooth_enabled: true
+  hoop_3d_smooth_enabled: true
   hoop_min_hits: 2
   hoop_max_missed: 5
   ball_kalman_enabled: true
+  ball_3d_kalman_enabled: true
   ball_min_hits: 1
   ball_max_missed: 3
   ball_process_noise_pos: 2000000.0
   ball_measurement_noise_pos: 4.0
   ball_gravity_px_s2: 0.0
+  ball_3d_gravity_z_m_s2: 0.0     # 投篮抛物线可设为 -9.81 (m/s^2, 机器人 +Z 向上)
   ball_adaptive_accel_boost: true
 
 network:

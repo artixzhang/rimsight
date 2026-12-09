@@ -216,10 +216,12 @@ $$x_r = z_o,\quad y_r = -x_o,\quad z_r = -y_o$$
 - [x] **2.3 实现独立单目 PnP 3D 解算器并集成实时渲染**（[geometry3d.py](src/rimsight/geometry3d.py)、[live.py](src/rimsight/live.py)）：IPPE 平面 4 角点 PnP + 篮球单目球径 3D 解算，严格输出机器人坐标系（`+X前/+Y左/+Z上`、`m`、`wxyz`），合成闭环误差 `< 0.001 mm / < 0.001°`，并在 `rimsight-live` 中实时叠加 3D 透视篮筐图形与三维坐标（按 `p` 可切换）。
 - [x] **顺带修复 Phase 1 高动态篮球卡尔曼延迟**：将 `process_noise_pos` 修正为真实加速度方差量级（`2.0e6 (px/s²)²`）并加入自适应新息增益（NIS 突变抬升协方差），在 `30 FPS / 1400 px/s` 急抛+弹地压测中平均延迟降至 `0.10 px`、弹地帧延迟 `0.00 px`。
 
-### Phase 3：ZED 2i 深度接入与透明篮板 3D 解算
-- [ ] **3.1 实现惰性解耦的 `ZedSource`**（左目 RGB + 对齐深度图 + 出厂内参 + `.svo2` 回放）。
-- [ ] **3.2 实现 `Backboard3DSolver`（透明篮板边框点云 RANSAC 平面拟合 + 可选 PnP 融合）与 `Ball3DSolver`（表面核心深度 + 射线半径补偿 + 遮挡补全）**。
-- [ ] **3.3 实现 3D 时序滤波（One-Euro / 卡尔曼）** 与 50 Hz 性能压测（含 TensorRT FP16 导出脚本）。
+### Phase 3：ZED 2i 深度接入与透明篮板 3D 解算（✅ 已完成）
+- [x] **3.1 实现惰性解耦的 `ZedSource`**（[zed_source.py](src/rimsight/sources/zed_source.py)）：运行时按需导入 `pyzed.sl`（兼容 ZED SDK 4.x/5.x，不强绑包依赖），支持实时 USB、`SN` 序列号、`.svo`/`.svo2` 离线回放与局域网流，自动输出左目 BGR + 米制对齐深度图（异常值归 `NaN`）+ 出厂校正内参。
+- [x] **3.2 实现深度 RANSAC 与 Hybrid 3D 解算器**（[depth_solver.py](src/rimsight/depth_solver.py)）：
+  - **透明篮板抗穿深**：仅沿外边框窄带与篮筐底座采样前景点云，经确定性 RANSAC + SVD 平面拟合与射线求交，**纯深度模式（不依赖任何篮板尺寸配置）**在 11.5m 透视背景墙压测下误差 `2.37 cm / 0.11°`；`hybrid` 融合模式内置玻璃穿深保护（`hybrid_pnp_guard`）；
+  - **篮球深度射线补偿**：取球内圈 45% 核心第 30 百分位深度并沿单位视线补偿球半径（支持配置尺寸先验与无尺寸纯深度双模式），误差 `0.14 cm`，遮挡时反算真实像素半径补全整圆。
+- [x] **3.3 实现 3D 跟踪器、统一 `Scene3DPipeline` 与 TensorRT 导出**（[tracker3d.py](src/rimsight/tracker3d.py)、[pipeline.py](src/rimsight/pipeline.py)、[export_trt.py](src/rimsight/export_trt.py)、[live.py](src/rimsight/live.py)）：含 `RigidBody3DTracker`（One-Euro + 四元数 SLERP）、高动态 `Ball3DKalmanTracker`（60Hz 抛物线噪声压半至 `2.54 cm`）、`rimsight-live` 深度画中画（`d` 键）与 `rimsight-export` TensorRT FP16 导出工具。
 
 ### Phase 4：后台数据发布服务与数据录制
 - [ ] **4.1 实现 `ZmqPublisher`（默认主发布器，兼容 RoboJuDo）与可选 `UdpPublisher`**，并提供轻量 Python 监听测试客户端。

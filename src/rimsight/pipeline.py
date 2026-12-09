@@ -1,0 +1,259 @@
+"""Unified 2D + 3D perception pipeline (RGB/RGB-D -> Detectors -> 3D Solvers -> Trackers -> SceneFrame)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import cv2
+import numpy as np
+
+from .ball import BallDetection, BallDetector, BallKalmanConfig, BallKalmanTracker
+from .config import RimSightConfig
+from .depth_solver import solve_backboard_3d, solve_ball_3d
+from .detector import HoopDetection, HoopDetector
+from .geometry3d import IDENTITY_QUAT_WXYZ, Marker3D, RigidBody3D
+from .sources.base import CameraIntrinsics, RGBDFrame
+from .tracker import HoopTracker
+from .tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
+
+
+@dataclass
+class SceneFrame:
+    """Complete per-frame perception output consumed by live UI, Publishers, Recorder, and Web UI."""
+
+    frame_id: int
+    timestamp_ns: int
+    timestamp_s: float
+    has_depth: bool
+    solver_mode: str
+    intrinsics: CameraIntrinsics
+    hoops_2d: list[HoopDetection] = field(default_factory=list)
+    balls_2d: list[BallDetection] = field(default_factory=list)
+    rigid_bodies: list[RigidBody3D] = field(default_factory=list)
+    markers: list[Marker3D] = field(default_factory=list)
+
+    def to_mocap_payload(self, seq: int) -> dict[str, Any]:
+        """Build a RoboJuDo / NOKOV-semantic JSON payload (camera robot_z_up, meters, wxyz)."""
+        ts = float(self.timestamp_s)
+        basket_rb = next((rb for rb in self.rigid_bodies if rb.valid), None)
+        ball_mk = next((mk for mk in self.markers if mk.valid), None)
+
+        basket_entry = (
+            {
+                "position": [round(float(v), 5) for v in basket_rb.position_m],
+                "orientation": [round(float(v), 6) for v in basket_rb.orientation_wxyz],
+                "valid": True,
+                "last_update_time": ts,
+            }
+            if basket_rb is not None
+            else {
+                "position": [0.0, 0.0, 0.0],
+                "orientation": [1.0, 0.0, 0.0, 0.0],
+                "valid": False,
+            }
+        )
+
+        ball_entry = (
+            {
+                "position": [round(float(v), 5) for v in ball_mk.position_m],
+                "orientation": [float(v) for v in IDENTITY_QUAT_WXYZ],
+                "valid": True,
+                "last_update_time": ts,
+            }
+            if ball_mk is not None
+            else {
+                "position": [0.0, 0.0, 0.0],
+                "orientation": [1.0, 0.0, 0.0, 0.0],
+                "valid": False,
+            }
+        )
+
+        return {
+            "schema_version": 1,
+            "frame": "camera",
+            "axes": "robot_z_up",
+            "position_unit": "m",
+            "quat_order": "wxyz",
+            "seq": int(seq),
+            "frame_id": int(self.frame_id),
+            "timestamp": ts,
+            "timestamp_ns": int(self.timestamp_ns),
+            "has_depth": bool(self.has_depth),
+            "solver_mode": self.solver_mode,
+            "rigid_bodies": [rb.to_dict() for rb in self.rigid_bodies],
+            "markers": [mk.to_dict() for mk in self.markers],
+            "basket_status": "valid" if basket_rb is not None else "missing",
+            "basket": basket_entry,
+            "ball_status": "valid" if ball_mk is not None else "missing",
+            "ball": ball_entry,
+        }
+
+
+def colorize_depth_m(
+    depth_m: np.ndarray,
+    min_d: float = 0.35,
+    max_d: float = 10.0,
+) -> np.ndarray:
+    """Render a clean BGR Turbo depth colormap with invalid pixels masked black."""
+    valid = np.isfinite(depth_m) & (depth_m >= min_d) & (depth_m <= max_d)
+    norm = np.zeros(depth_m.shape[:2], dtype=np.uint8)
+    if np.any(valid):
+        scaled = (depth_m[valid] - min_d) / max(max_d - min_d, 1e-3)
+        norm[valid] = np.clip((1.0 - scaled) * 255.0, 0.0, 255.0).astype(np.uint8)
+    colored = cv2.applyColorMap(norm, cv2.COLORMAP_TURBO)
+    colored[~valid] = (18, 18, 18)
+    return colored
+
+
+class Scene3DPipeline:
+    """Stateful dual-target 2D detection + 3D Depth/PnP solving + 2D/3D tracking pipeline."""
+
+    def __init__(self, cfg: RimSightConfig) -> None:
+        self.cfg = cfg
+        self.hoop_detector: HoopDetector | None = None
+        self.ball_detector: BallDetector | None = None
+        self.active_device: str = cfg.detection.device
+
+        if cfg.detection.mode in ("both", "hoop"):
+            self.hoop_detector = HoopDetector(
+                weights=cfg.detection.hoop_weights,
+                device=cfg.detection.device,
+                conf=cfg.detection.hoop_conf,
+                imgsz=cfg.detection.imgsz,
+                offset_ratio=cfg.physical.effective_hoop_offset_ratio,
+                min_kpt_conf=cfg.detection.hoop_min_kpt_conf,
+            )
+            self.active_device = self.hoop_detector.device
+
+        if cfg.detection.mode in ("both", "ball"):
+            self.ball_detector = BallDetector(
+                weights=cfg.detection.ball_weights,
+                device=cfg.detection.device,
+                conf=cfg.detection.ball_conf,
+                imgsz=cfg.detection.imgsz,
+                occlusion_completion=cfg.solver.occlusion_completion,
+            )
+            self.active_device = self.ball_detector.device
+
+        self.hoop_tracker = HoopTracker(
+            min_hits=cfg.tracking.hoop_min_hits,
+            max_missed=cfg.tracking.hoop_max_missed,
+        )
+        self.ball_tracker = BallKalmanTracker(
+            BallKalmanConfig(
+                enabled=cfg.tracking.ball_kalman_enabled,
+                min_hits=cfg.tracking.ball_min_hits,
+                max_missed=cfg.tracking.ball_max_missed,
+                process_noise_pos=cfg.tracking.ball_process_noise_pos,
+                measurement_noise_pos=cfg.tracking.ball_measurement_noise_pos,
+                gravity_px_s2=cfg.tracking.ball_gravity_px_s2,
+                adaptive_accel_boost=cfg.tracking.ball_adaptive_accel_boost,
+                occlusion_completion=cfg.solver.occlusion_completion,
+            )
+        )
+        self.rb_tracker = RigidBody3DTracker(enabled=cfg.tracking.hoop_3d_smooth_enabled)
+        self.ball_3d_tracker = Ball3DKalmanTracker(
+            Ball3DKalmanConfig(
+                enabled=cfg.tracking.ball_3d_kalman_enabled,
+                gravity_z_m_s2=cfg.tracking.ball_3d_gravity_z_m_s2,
+                adaptive_accel_boost=cfg.tracking.ball_adaptive_accel_boost,
+                max_missed=cfg.tracking.ball_max_missed,
+            )
+        )
+
+    def reset_trackers(self) -> None:
+        self.hoop_tracker.reset()
+        self.ball_tracker.reset()
+        self.rb_tracker.reset()
+        self.ball_3d_tracker.reset()
+
+    def sync_from_config(self) -> None:
+        """Apply live configuration edits (from CLI hotkeys or Web UI) to trackers without reloading models."""
+        self.ball_tracker.enabled = self.cfg.tracking.ball_kalman_enabled
+        self.ball_tracker.config.occlusion_completion = self.cfg.solver.occlusion_completion
+        self.rb_tracker.enabled = self.cfg.tracking.hoop_3d_smooth_enabled
+        self.ball_3d_tracker.enabled = self.cfg.tracking.ball_3d_kalman_enabled
+        self.ball_3d_tracker.config.gravity_z_m_s2 = self.cfg.tracking.ball_3d_gravity_z_m_s2
+
+    def process(self, rgbd: RGBDFrame, *, timestamp_mono: float | None = None) -> SceneFrame:
+        t = rgbd.timestamp_s if timestamp_mono is None else float(timestamp_mono)
+        frame = rgbd.color_bgr
+        eff_offset = self.cfg.physical.effective_hoop_offset_ratio
+
+        # 1. 2D detection + 2D tracking
+        hoops_2d: list[HoopDetection] = []
+        if self.hoop_detector is not None and self.cfg.detection.mode in ("both", "hoop"):
+            raw_hoops = self.hoop_detector.detect(
+                frame, conf=self.cfg.detection.hoop_conf, offset_ratio=eff_offset
+            )
+            hoops_2d = (
+                self.hoop_tracker.update(raw_hoops, offset_ratio=eff_offset, timestamp=t)
+                if self.cfg.tracking.hoop_smooth_enabled
+                else raw_hoops
+            )
+
+        balls_2d: list[BallDetection] = []
+        if self.ball_detector is not None and self.cfg.detection.mode in ("both", "ball"):
+            raw_balls = self.ball_detector.detect(
+                frame,
+                conf=self.cfg.detection.ball_conf,
+                occlusion_completion=self.cfg.solver.occlusion_completion,
+            )
+            balls_2d = self.ball_tracker.update(
+                raw_balls, frame_shape=frame.shape[:2], timestamp=t
+            )
+
+        # 2. 3D solving (Depth / PnP / Hybrid)
+        rigid_bodies: list[RigidBody3D] = []
+        markers: list[Marker3D] = []
+        depth_for_solver = rgbd.depth_m if self.cfg.solver.depth_enabled else None
+
+        if self.cfg.solver.depth_enabled or self.cfg.solver.pnp_enabled:
+            for idx, hd in enumerate(hoops_2d):
+                rb = solve_backboard_3d(
+                    hd,
+                    depth_for_solver,
+                    rgbd.intrinsics,
+                    self.cfg.physical,
+                    self.cfg.solver,
+                    body_id=idx + 1,
+                    name="basket" if idx == 0 else f"basket_{idx}",
+                )
+                if rb is not None:
+                    rigid_bodies.append(rb)
+
+            for idx, bd in enumerate(balls_2d):
+                mk = solve_ball_3d(
+                    bd,
+                    depth_for_solver,
+                    rgbd.intrinsics,
+                    self.cfg.physical,
+                    self.cfg.solver,
+                    marker_id=101 + idx,
+                    name="ball" if idx == 0 else f"ball_{idx}",
+                )
+                if mk is not None:
+                    markers.append(mk)
+
+        # 3. 3D temporal filtering
+        rigid_bodies = self.rb_tracker.update(rigid_bodies, timestamp=t)
+        markers = self.ball_3d_tracker.update(markers, timestamp=t)
+
+        effective_mode = (
+            rigid_bodies[0].solver_used
+            if rigid_bodies
+            else (markers[0].solver_used if markers else self.cfg.solver.mode)
+        )
+        return SceneFrame(
+            frame_id=rgbd.frame_id,
+            timestamp_ns=rgbd.timestamp_ns,
+            timestamp_s=rgbd.timestamp_s,
+            has_depth=rgbd.has_depth,
+            solver_mode=effective_mode,
+            intrinsics=rgbd.intrinsics,
+            hoops_2d=hoops_2d,
+            balls_2d=balls_2d,
+            rigid_bodies=rigid_bodies,
+            markers=markers,
+        )

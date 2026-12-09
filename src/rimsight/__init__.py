@@ -30,6 +30,12 @@ from .config import (
     load_config,
     save_config,
 )
+from .depth_solver import (
+    solve_backboard_3d,
+    solve_backboard_depth,
+    solve_ball_3d,
+    solve_ball_depth,
+)
 from .detector import (
     CORNER_NAMES,
     DEFAULT_OFFSET_RATIO,
@@ -57,15 +63,18 @@ from .geometry3d import (
     solve_backboard_pnp,
     solve_ball_monocular,
 )
+from .pipeline import Scene3DPipeline, SceneFrame, colorize_depth_m
 from .sources import (
     CameraIntrinsics,
     CameraProvider,
     OpenCVSource,
     ReplaySource,
     RGBDFrame,
+    ZedSource,
     create_camera_source,
 )
 from .tracker import HoopTracker, OneEuroFilter
+from .tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
 
 __all__ = [
     "CORNER_NAMES",
@@ -73,6 +82,8 @@ __all__ = [
     "DEFAULT_OFFSET_RATIO",
     "IDENTITY_QUAT_WXYZ",
     "T_OPT_TO_ROBOT",
+    "Ball3DKalmanConfig",
+    "Ball3DKalmanTracker",
     "BallDetection",
     "BallDetector",
     "BallKalmanConfig",
@@ -94,12 +105,17 @@ __all__ = [
     "RGBDFrame",
     "ReplaySource",
     "RigidBody3D",
+    "RigidBody3DTracker",
     "RimDetection",
     "RimSightConfig",
     "RimSightDetector",
+    "Scene3DPipeline",
+    "SceneFrame",
     "SolverConfig",
     "TrackingConfig",
+    "ZedSource",
     "classify_camera",
+    "colorize_depth_m",
     "compute_hoop_from_corners",
     "create_camera_source",
     "draw_3d_overlays",
@@ -120,8 +136,12 @@ __all__ = [
     "rot_matrix_to_quat_wxyz",
     "save_config",
     "select_device",
+    "solve_backboard_3d",
+    "solve_backboard_depth",
     "solve_backboard_pnp",
+    "solve_ball_3d",
+    "solve_ball_depth",
     "solve_ball_monocular",
     "validate_backboard_quad",
 ]
-__version__ = "0.4.0"
+__version__ = "0.5.0"

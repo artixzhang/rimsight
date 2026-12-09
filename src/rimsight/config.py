@@ -93,14 +93,17 @@ class DetectionConfig:
 @dataclass
 class TrackingConfig:
     hoop_smooth_enabled: bool = True
+    hoop_3d_smooth_enabled: bool = True
     hoop_min_hits: int = 2
     hoop_max_missed: int = 5
     ball_kalman_enabled: bool = True
+    ball_3d_kalman_enabled: bool = True
     ball_min_hits: int = 1
     ball_max_missed: int = 3
     ball_process_noise_pos: float = 2.0e6
     ball_measurement_noise_pos: float = 4.0
     ball_gravity_px_s2: float = 0.0
+    ball_3d_gravity_z_m_s2: float = 0.0  # set -9.81 for free-flight shooting trajectory prior
     ball_adaptive_accel_boost: bool = True
 
 

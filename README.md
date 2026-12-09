@@ -24,10 +24,16 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```bash
 git clone <your-repo-url>
 cd rimsight
+
+# 普通设备（MacBook / 普通单目 USB 摄像头，不安装 ZED 依赖）
 uv sync
+
+# 配备 ZED 2i 的 Linux x86_64 或 Jetson Orin（需先安装官方 ZED SDK 5.5）
+uv sync --extra zed
 ```
 
-> `uv sync` 会自动配置 Python 3.12 环境并根据当前系统安装匹配版本的 PyTorch（macOS Apple Silicon 自动启用 MPS GPU 加速，并安装 `pyobjc-framework-AVFoundation` 以精准识别摄像头名称；Linux 自动支持 NVIDIA CUDA）。
+> - `uv sync` 会自动配置 Python 3.12 环境并根据当前系统安装匹配版本的 PyTorch（macOS Apple Silicon 自动启用 MPS GPU 加速，Linux 自动支持 NVIDIA CUDA）。
+> - `zed` 是标准可选依赖组（`[project.optional-dependencies]`），通过 `[tool.uv.sources]` 按平台自动拉取 Stereolabs 官方对应架构（`linux_x86_64` / `linux_aarch64`）与 Python 版本的 `pyzed` wheel，并完整锁进 `uv.lock`。安装后直接运行 `rimsight-live --backend zed`（激活 `.venv` 后）或 `uv run --extra zed rimsight-live --backend zed` 即可。
 
 ---
 

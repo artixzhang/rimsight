@@ -9,6 +9,7 @@ snapshots/
 
 # Base pretrained weights (auto-downloaded by ultralytics when training)
 # Note: fine-tuned weights/rimsight-yolo26s-pose.pt IS tracked for out-of-the-box inference.
+weights/yolo26n.pt
 weights/yolo26n-pose.pt
 weights/yolo26s-pose.pt
 weights/yolo26m-pose.pt
@@ -19,6 +20,7 @@ weights/yolo26x-pose.pt
 .venv/
 __pycache__/
 *.py[cod]
+*.whl
 *.egg-info/
 dist/
 build/

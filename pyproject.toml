@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rimsight"
-version = "0.4.0"
+version = "0.5.0"
 description = "RimSight: YOLO26 basketball backboard, hoop & ball detector for shooting robotics (Linux CUDA / Jetson Orin / macOS MPS / CPU)"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -17,7 +17,26 @@ dependencies = [
     "ultralytics>=8.4.0",
 ]
 
+[project.optional-dependencies]
+# Optional ZED 2i Python API (Stereolabs CDN wheels, matched to ZED SDK 5.5 on Linux x86_64 & Jetson aarch64).
+# Install on ZED hosts with: `uv sync --extra zed`
+zed = [
+    "cython>=3.0.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "pyzed==5.5; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+]
+
+[tool.uv.sources]
+pyzed = [
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp310-cp310-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp311-cp311-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp310-cp310-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp311-cp311-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp312-cp312-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'" },
+]
+
 [project.scripts]
+rimsight-export = "rimsight.export_trt:main"
 rimsight-live = "rimsight.live:main"
 rimsight-predict = "rimsight.predict:main"
 rimsight-prepare = "rimsight.prepare:main"
