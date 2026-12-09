@@ -4,6 +4,15 @@ from __future__ import annotations
 
 from ..config import CameraConfig
 from .base import CameraIntrinsics, CameraProvider, RGBDFrame
+from .discovery import (
+    CameraInfo,
+    classify_camera,
+    format_camera_list,
+    list_cameras,
+    open_video_capture,
+    rank_cameras,
+    resolve_camera_source,
+)
 from .opencv_source import OpenCVSource
 from .replay_source import ReplaySource
 from .zed_source import ZedSource
@@ -27,11 +36,18 @@ def create_camera_source(
 
 
 __all__ = [
+    "CameraInfo",
     "CameraIntrinsics",
     "CameraProvider",
     "OpenCVSource",
     "RGBDFrame",
     "ReplaySource",
     "ZedSource",
+    "classify_camera",
     "create_camera_source",
+    "format_camera_list",
+    "list_cameras",
+    "open_video_capture",
+    "rank_cameras",
+    "resolve_camera_source",
 ]

@@ -39,30 +39,30 @@ pyzed = [
 ]
 
 [project.scripts]
-rimsight-ctl = "rimsight.ctl:main"
-rimsight-export = "rimsight.export_trt:main"
-rimsight-listen = "rimsight.listen:main"
-rimsight-live = "rimsight.live:main"
-rimsight-predict = "rimsight.predict:main"
-rimsight-prepare = "rimsight.prepare:main"
-rimsight-prepare-ball = "rimsight.prepare_ball:main"
-rimsight-server = "rimsight.server:main"
-rimsight-train = "rimsight.train:main"
-rimsight-train-ball = "rimsight.train_ball:main"
+rimsight-ctl = "rimsight.cli.ctl:main"
+rimsight-export = "rimsight.training.export_trt:main"
+rimsight-listen = "rimsight.cli.listen:main"
+rimsight-live = "rimsight.cli.live:main"
+rimsight-predict = "rimsight.cli.predict:main"
+rimsight-prepare-ball = "rimsight.training.prepare_ball:main"
+rimsight-prepare-hoop = "rimsight.training.prepare_hoop:main"
+rimsight-server = "rimsight.cli.server:main"
+rimsight-train-ball = "rimsight.training.train_ball:main"
+rimsight-train-hoop = "rimsight.training.train_hoop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rimsight"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"weights/rimsight-yolo26s-pose.pt" = "rimsight/assets/rimsight-yolo26s-pose.pt"
-"weights/rimsight-ball-yolo26n.pt" = "rimsight/assets/rimsight-ball-yolo26n.pt"
+"weights/hoop-yolo26s-pose.pt" = "rimsight/assets/hoop-yolo26s-pose.pt"
+"weights/ball-yolo26n.pt" = "rimsight/assets/ball-yolo26n.pt"
 
 [tool.hatch.build.targets.sdist]
 include = [
     "src/rimsight",
     "configs/rimsight.yaml",
-    "weights/rimsight-yolo26s-pose.pt",
-    "weights/rimsight-ball-yolo26n.pt",
+    "weights/hoop-yolo26s-pose.pt",
+    "weights/ball-yolo26n.pt",
     "README.md",
     "pyproject.toml",
     ".python-version",

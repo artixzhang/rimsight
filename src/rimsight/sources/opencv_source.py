@@ -7,7 +7,7 @@ import time
 
 import cv2
 
-from ..camera import (
+from .discovery import (
     CameraInfo,
     open_video_capture,
     rank_cameras,

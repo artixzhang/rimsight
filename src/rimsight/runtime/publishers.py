@@ -10,7 +10,7 @@ from typing import Any
 
 import zmq
 
-from .config import NetworkConfig
+from ..config import NetworkConfig
 
 
 class DataPublisher(ABC):

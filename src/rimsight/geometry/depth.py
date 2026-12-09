@@ -15,10 +15,11 @@ import math
 import cv2
 import numpy as np
 
-from .ball import BallDetection
-from .config import PhysicalConfig, SolverConfig
-from .detector import HoopDetection
-from .geometry3d import (
+from ..config import PhysicalConfig, SolverConfig
+from ..perception.ball import BallDetection
+from ..perception.hoop import HoopDetection
+from ..sources.base import CameraIntrinsics
+from .pnp import (
     Marker3D,
     RigidBody3D,
     T_OPT_TO_ROBOT,
@@ -29,7 +30,6 @@ from .geometry3d import (
     solve_backboard_pnp,
     solve_ball_monocular,
 )
-from .sources.base import CameraIntrinsics
 
 
 def _quat_slerp_wxyz(q0: np.ndarray, q1: np.ndarray, t: float) -> np.ndarray:

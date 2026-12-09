@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-from .detector import describe_device, select_device
+from ..perception.hoop import describe_device, select_device
 
 
 def main() -> None:
@@ -81,7 +81,7 @@ def main() -> None:
     save_dir = Path(results.save_dir)
     print(f"\n[rimsight-train-ball] Done! Checkpoints saved under: {save_dir / 'weights'}")
     print(
-        f"  Tip: copy {save_dir / 'weights' / 'best.pt'} -> weights/rimsight-ball-yolo26n.pt "
+        f"  Tip: copy {save_dir / 'weights' / 'best.pt'} -> weights/ball-yolo26n.pt "
         "to update default basketball weights."
     )
 

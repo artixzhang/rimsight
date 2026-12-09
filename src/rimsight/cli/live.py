@@ -8,13 +8,13 @@ from pathlib import Path
 
 import cv2
 
-from .ball import draw_ball_detections
-from .camera import format_camera_list, list_cameras
-from .config import load_config, resolve_default_config_path
-from .detector import describe_device, draw_detections
-from .geometry3d import draw_3d_overlays
-from .pipeline import Scene3DPipeline, colorize_depth_m
-from .sources import OpenCVSource, create_camera_source
+from ..config import load_config, resolve_default_config_path
+from ..geometry.pnp import draw_3d_overlays
+from ..perception.ball import draw_ball_detections
+from ..perception.hoop import describe_device, draw_detections
+from ..pipeline import Scene3DPipeline, colorize_depth_m
+from ..sources import OpenCVSource, create_camera_source
+from ..sources.discovery import format_camera_list, list_cameras
 
 
 def main() -> None:

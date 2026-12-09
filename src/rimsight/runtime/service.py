@@ -10,14 +10,14 @@ from typing import Any, Callable
 
 import zmq
 
-from .ball import draw_ball_detections
-from .config import RimSightConfig, save_config
-from .detector import describe_device, draw_detections
-from .geometry3d import draw_3d_overlays
-from .pipeline import Scene3DPipeline, SceneFrame
+from ..config import RimSightConfig, save_config
+from ..geometry.pnp import draw_3d_overlays
+from ..perception.ball import draw_ball_detections
+from ..perception.hoop import describe_device, draw_detections
+from ..pipeline import Scene3DPipeline, SceneFrame
+from ..sources import CameraProvider, RGBDFrame, create_camera_source
 from .publishers import PublisherHub
 from .recorder import AsyncRecorder
-from .sources import CameraProvider, RGBDFrame, create_camera_source
 
 
 class RimSightService:

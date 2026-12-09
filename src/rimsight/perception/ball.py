@@ -12,9 +12,9 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from .detector import select_device
+from .hoop import select_device
 
-DEFAULT_BALL_WEIGHT_NAME = "rimsight-ball-yolo26n.pt"
+DEFAULT_BALL_WEIGHT_NAME = "ball-yolo26n.pt"
 
 
 def resolve_default_ball_weights(weights: str | Path | None = None) -> Path:
@@ -25,7 +25,7 @@ def resolve_default_ball_weights(weights: str | Path | None = None) -> Path:
             return p
         raise FileNotFoundError(f"Basketball model weights not found: {p}")
 
-    pkg_dir = Path(__file__).resolve().parent
+    pkg_dir = Path(__file__).resolve().parent.parent
     candidates = [
         pkg_dir / "assets" / DEFAULT_BALL_WEIGHT_NAME,
         pkg_dir.parent.parent / "weights" / DEFAULT_BALL_WEIGHT_NAME,

@@ -14,8 +14,8 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .config import RecordingConfig
-from .sources.base import CameraIntrinsics
+from ..config import RecordingConfig
+from ..sources.base import CameraIntrinsics
 
 
 def _sanitize_tag(tag: str | None) -> str:

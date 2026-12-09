@@ -20,10 +20,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .ball import BallDetection
-from .config import PhysicalConfig, SolverConfig
-from .detector import HoopDetection
-from .sources.base import CameraIntrinsics
+from ..config import PhysicalConfig, SolverConfig
+from ..perception.ball import BallDetection
+from ..perception.hoop import HoopDetection
+from ..sources.base import CameraIntrinsics
 
 # Orthogonal right-handed transform: optical (+X right, +Y down, +Z fwd) -> robot (+X fwd, +Y left, +Z up)
 T_OPT_TO_ROBOT = np.array(

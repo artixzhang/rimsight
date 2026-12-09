@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import yaml
 
-from .detector import DEFAULT_OFFSET_RATIO, compute_hoop_from_corners
+from ..perception.hoop import DEFAULT_OFFSET_RATIO, compute_hoop_from_corners
 
 # Indices (in sorted train/images order) verified as 90-deg rotated Roboflow augmentation copies
 # in Backboard-Segmentation.v1i.yolo26; each is paired with an upright sibling of the same source.
@@ -467,7 +467,7 @@ def convert_dataset(
     with open(dst_dir / "data.yaml", "w", encoding="utf-8") as fp:
         yaml.safe_dump(data_yaml, fp, sort_keys=False, allow_unicode=True)
 
-    print("[rimsight-prepare] Conversion complete!")
+    print("[rimsight-prepare-hoop] Conversion complete!")
     for split, info in stats.items():
         print(
             f"  {split:5s}: {info['images']} images ({info['negatives']} negatives), "

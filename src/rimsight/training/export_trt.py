@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-from .ball import resolve_default_ball_weights
-from .detector import describe_device, resolve_default_weights, select_device
+from ..perception.ball import resolve_default_ball_weights
+from ..perception.hoop import describe_device, resolve_default_weights, select_device
 
 
 def export_model(

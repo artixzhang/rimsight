@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-from .detector import describe_device, select_device
+from ..perception.hoop import describe_device, select_device
 
 
 def main() -> None:
@@ -45,9 +45,9 @@ def main() -> None:
     args = parser.parse_args()
 
     device = select_device(args.device)
-    print(f"[rimsight-train] model  : {args.model}")
-    print(f"[rimsight-train] data   : {args.data}")
-    print(f"[rimsight-train] device : {describe_device(device)}")
+    print(f"[rimsight-train-hoop] model  : {args.model}")
+    print(f"[rimsight-train-hoop] data   : {args.data}")
+    print(f"[rimsight-train-hoop] device : {describe_device(device)}")
 
     model = YOLO(args.model)
     results = model.train(
@@ -90,9 +90,9 @@ def main() -> None:
     )
 
     save_dir = Path(results.save_dir)
-    print(f"\n[rimsight-train] Done! Checkpoints saved under: {save_dir / 'weights'}")
+    print(f"\n[rimsight-train-hoop] Done! Checkpoints saved under: {save_dir / 'weights'}")
     print(
-        f"  Tip: copy {save_dir / 'weights' / 'best.pt'} -> weights/rimsight-yolo26s-pose.pt "
+        f"  Tip: copy {save_dir / 'weights' / 'best.pt'} -> weights/hoop-yolo26s-pose.pt "
         "to update default weights."
     )
 

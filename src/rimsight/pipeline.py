@@ -8,14 +8,13 @@ from typing import Any
 import cv2
 import numpy as np
 
-from .ball import BallDetection, BallDetector, BallKalmanConfig, BallKalmanTracker
 from .config import RimSightConfig
-from .depth_solver import solve_backboard_3d, solve_ball_3d
-from .detector import HoopDetection, HoopDetector
-from .geometry3d import IDENTITY_QUAT_WXYZ, Marker3D, RigidBody3D
+from .geometry.depth import solve_backboard_3d, solve_ball_3d
+from .geometry.pnp import IDENTITY_QUAT_WXYZ, Marker3D, RigidBody3D
+from .geometry.tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
+from .perception.ball import BallDetection, BallDetector, BallKalmanConfig, BallKalmanTracker
+from .perception.hoop import HoopDetection, HoopDetector, HoopTracker
 from .sources.base import CameraIntrinsics, RGBDFrame
-from .tracker import HoopTracker
-from .tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
 
 
 @dataclass

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import cv2
 
-from .ball import BallDetector, draw_ball_detections
-from .detector import DEFAULT_OFFSET_RATIO, HoopDetector, describe_device, draw_detections
+from ..perception.ball import BallDetector, draw_ball_detections
+from ..perception.hoop import DEFAULT_OFFSET_RATIO, HoopDetector, describe_device, draw_detections
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
@@ -38,13 +38,13 @@ def main() -> None:
         "--weights",
         type=str,
         default=None,
-        help="Path to fine-tuned backboard YOLO26-Pose weights (defaults to bundled rimsight-yolo26s-pose.pt)",
+        help="Path to fine-tuned backboard YOLO26-Pose weights (defaults to bundled hoop-yolo26s-pose.pt)",
     )
     parser.add_argument(
         "--ball-weights",
         type=str,
         default=None,
-        help="Path to fine-tuned basketball YOLO26 weights (defaults to bundled rimsight-ball-yolo26n.pt)",
+        help="Path to fine-tuned basketball YOLO26 weights (defaults to bundled ball-yolo26n.pt)",
     )
     parser.add_argument(
         "--out-dir",

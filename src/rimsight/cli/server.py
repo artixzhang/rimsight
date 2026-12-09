@@ -7,9 +7,9 @@ import signal
 import socket
 import time
 
-from .config import load_config, resolve_default_config_path
-from .service import RimSightService
-from .web import WebServerRunner
+from ..config import load_config, resolve_default_config_path
+from ..runtime.service import RimSightService
+from ..runtime.web import WebServerRunner
 
 
 def _detect_lan_ip() -> str:

@@ -1,23 +1,6 @@
 """RimSight: YOLO26 basketball backboard, hoop & ball 2D/3D perception toolkit."""
 
-from .ball import (
-    DEFAULT_BALL_WEIGHT_NAME,
-    BallDetection,
-    BallDetector,
-    BallKalmanConfig,
-    BallKalmanTracker,
-    draw_ball_detections,
-    estimate_ball_circle,
-    resolve_default_ball_weights,
-)
-from .camera import (
-    CameraInfo,
-    classify_camera,
-    list_cameras,
-    open_video_capture,
-    rank_cameras,
-    resolve_camera_source,
-)
+from .cli.ctl import send_control_request
 from .config import (
     CameraConfig,
     CameraIntrinsicsConfig,
@@ -31,61 +14,85 @@ from .config import (
     load_config,
     save_config,
 )
-from .ctl import send_control_request
-from .depth_solver import (
-    solve_backboard_3d,
-    solve_backboard_depth,
-    solve_ball_3d,
-    solve_ball_depth,
-)
-from .detector import (
-    CORNER_NAMES,
-    DEFAULT_OFFSET_RATIO,
-    HoopDetection,
-    HoopDetector,
-    RimDetection,
-    RimSightDetector,
-    compute_hoop_from_corners,
-    draw_detections,
-    order_quad_corners,
-    resolve_default_weights,
-    select_device,
-    validate_backboard_quad,
-)
-from .geometry3d import (
+from .geometry import (
     IDENTITY_QUAT_WXYZ,
     T_OPT_TO_ROBOT,
+    Ball3DKalmanConfig,
+    Ball3DKalmanTracker,
     Marker3D,
     RigidBody3D,
+    RigidBody3DTracker,
     draw_3d_overlays,
     optical_to_robot_point,
     quat_wxyz_to_rot_matrix,
     robot_to_optical_point,
     rot_matrix_to_quat_wxyz,
+    solve_backboard_3d,
+    solve_backboard_depth,
     solve_backboard_pnp,
+    solve_ball_3d,
+    solve_ball_depth,
     solve_ball_monocular,
 )
+from .perception import (
+    CORNER_NAMES,
+    DEFAULT_BALL_WEIGHT_NAME,
+    DEFAULT_HOOP_WEIGHT_NAME,
+    DEFAULT_OFFSET_RATIO,
+    DEFAULT_WEIGHT_NAME,
+    BallDetection,
+    BallDetector,
+    BallKalmanConfig,
+    BallKalmanTracker,
+    HoopDetection,
+    HoopDetector,
+    HoopTracker,
+    OneEuroFilter,
+    RimDetection,
+    RimSightDetector,
+    compute_hoop_from_corners,
+    draw_ball_detections,
+    draw_detections,
+    estimate_ball_circle,
+    order_quad_corners,
+    resolve_default_ball_weights,
+    resolve_default_weights,
+    select_device,
+    validate_backboard_quad,
+)
 from .pipeline import Scene3DPipeline, SceneFrame, colorize_depth_m
-from .publishers import DataPublisher, PublisherHub, UdpPublisher, ZmqPublisher
-from .recorder import AsyncRecorder
-from .service import RimSightService
+from .runtime import (
+    AsyncRecorder,
+    DataPublisher,
+    PublisherHub,
+    RimSightService,
+    UdpPublisher,
+    WebServerRunner,
+    ZmqPublisher,
+    create_web_app,
+)
 from .sources import (
+    CameraInfo,
     CameraIntrinsics,
     CameraProvider,
     OpenCVSource,
     ReplaySource,
     RGBDFrame,
     ZedSource,
+    classify_camera,
     create_camera_source,
+    list_cameras,
+    open_video_capture,
+    rank_cameras,
+    resolve_camera_source,
 )
-from .tracker import HoopTracker, OneEuroFilter
-from .tracker3d import Ball3DKalmanConfig, Ball3DKalmanTracker, RigidBody3DTracker
-from .web import WebServerRunner, create_web_app
 
 __all__ = [
     "CORNER_NAMES",
     "DEFAULT_BALL_WEIGHT_NAME",
+    "DEFAULT_HOOP_WEIGHT_NAME",
     "DEFAULT_OFFSET_RATIO",
+    "DEFAULT_WEIGHT_NAME",
     "IDENTITY_QUAT_WXYZ",
     "T_OPT_TO_ROBOT",
     "AsyncRecorder",

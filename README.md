@@ -3,8 +3,8 @@
 基于 **YOLO26** 的双目标（**篮筐/篮板 6-DoF 刚体 + 篮球 3-DoF 标记点**）3D 视觉感知、后台实时数据广播与局域网 Web 可视化服务，面向投篮机器人（Unitree G1 / Jetson Orin、Linux CUDA PC）与跨平台单目开发测试（macOS MPS / CPU）设计。
 
 - **双目标高精度检测与稳像**：
-  - 篮板 / 篮筐：`weights/rimsight-yolo26s-pose.pt`（4 角点 + 根部关键点、几何凸四边形校验、Hysteresis 防闪烁、One-Euro 稳像）；
-  - 篮球：`weights/rimsight-ball-yolo26n.pt`（`5.5 MB` 轻量模型，含遮挡整圆补全与可配置高动态自适应卡尔曼滤波）。
+  - 篮板 / 篮筐：`weights/hoop-yolo26s-pose.pt`（4 角点 + 根部关键点、几何凸四边形校验、Hysteresis 防闪烁、One-Euro 稳像）；
+  - 篮球：`weights/ball-yolo26n.pt`（`5.3 MB` 轻量模型，含遮挡整圆补全与可配置高动态自适应卡尔曼滤波）。
 - **相机解耦与 3D 解算（`robot_z_up` 机器人系 `+X 前 / +Y 左 / +Z 上`，单位 `m`，四元数 `wxyz`）**：
   - 支持 **ZED 2i 深度相机**（`pyzed` 通过可选 extra 解耦，不绑死主包）、**单目 OpenCV**（macOS 自动跳过 iPhone 隔空摄像头与 OBS 虚拟摄像头）与 **离线 RGB-D 回放**；
   - 支持 `hybrid`（深度 + PnP 融合，含透明玻璃抗穿深保护）、`depth_only`（不依赖篮板物理尺寸配置）与 `pnp_only`（纯单目）三种 3D 解算模式。
@@ -110,8 +110,8 @@ uv run rimsight-export --target both --half --update-config
 uv run rimsight-predict --source path/to/images --out-dir runs/pose/predictions --mode both
 
 # 重新准备数据集与微调训练
-uv run rimsight-prepare --src Backboard-Segmentation.v1i.yolo26 --dst datasets/hoop_pose
-uv run rimsight-train --model yolo26s-pose.pt --data datasets/hoop_pose/data.yaml --epochs 160
+uv run rimsight-prepare-hoop --src Backboard-Segmentation.v1i.yolo26 --dst datasets/hoop_pose
+uv run rimsight-train-hoop --model yolo26s-pose.pt --data datasets/hoop_pose/data.yaml --epochs 160
 uv run rimsight-prepare-ball --src-dir datasets/basketball --dst datasets/ball_det
 uv run rimsight-train-ball --model yolo26n.pt --data datasets/ball_det/data.yaml --epochs 120
 ```
@@ -127,19 +127,39 @@ rimsight/
 ├── configs/rimsight.yaml              # 实物尺寸、3D 解算、跟踪、网络与录制配置
 ├── docs/PROTOCOL.md                   # 跨项目通信协议、RPC、录制与 Web API 文档
 ├── weights/
-│   ├── rimsight-yolo26s-pose.pt       # 篮板 4 角点 + 根部关键点模型
-│   └── rimsight-ball-yolo26n.pt       # 轻量篮球检测模型
+│   ├── hoop-yolo26s-pose.pt           # 篮板 4 角点 + 根部关键点模型
+│   └── ball-yolo26n.pt                # 轻量篮球检测模型
 └── src/rimsight/
+    ├── __init__.py                    # 顶层统一 Python API 导出
     ├── config.py                      # YAML 配置数据模型与热更新/原子写回
-    ├── sources/                       # 解耦采集层 (OpenCV / 惰性 ZED 2i / Replay)
-    ├── detector.py / tracker.py       # 篮板检测、几何校验与 2D 稳像
-    ├── ball.py                        # 篮球检测、遮挡补全与高动态 2D 卡尔曼
-    ├── geometry3d.py / depth_solver.py# robot_z_up 坐标转换、PnP、透明板 RANSAC 与深度解算
-    ├── tracker3d.py / pipeline.py     # 3D 刚体/球体跟踪与统一 Scene3DPipeline
-    ├── publishers.py / recorder.py    # ZMQ PUB / UDP 广播与异步录制器
-    ├── service.py / server.py         # 多线程后台服务与 rimsight-server 守护入口
-    ├── web.py / web_static/           # FastAPI + 二进制 WebSocket 与 Canvas 现代 Web 前端
-    ├── listen.py / ctl.py             # 订阅监听与远程控制 CLI
-    ├── live.py / predict.py           # 本地实时调试与批量推理 CLI
-    └── export_trt.py                  # TensorRT FP16 导出工具
+    ├── pipeline.py                    # 统一 Scene3DPipeline 流水线
+    ├── perception/                    # 2D 检测与跟踪（篮筐/篮球对称）
+    │   ├── hoop.py                    # 篮板检测、几何校验与 One-Euro 稳像
+    │   └── ball.py                    # 篮球检测、遮挡整圆补全与高动态 2D 卡尔曼
+    ├── geometry/                      # 3D 解算与 3D 跟踪
+    │   ├── pnp.py                     # robot_z_up 坐标转换、单目 PnP 与 3D 渲染
+    │   ├── depth.py                   # 透明篮板 RANSAC、Hybrid 融合与篮球深度补偿
+    │   └── tracker3d.py               # 3D 刚体 (One-Euro+SLERP) 与 3D 篮球卡尔曼
+    ├── sources/                       # 解耦相机采集层
+    │   ├── base.py                    # CameraProvider / RGBDFrame 抽象接口
+    │   ├── discovery.py               # 跨平台摄像头枚举（自动跳过 iPhone / OBS）
+    │   ├── opencv_source.py           # 单目 OpenCV 源
+    │   ├── zed_source.py              # 惰性导入 pyzed 的 ZED 2i RGB-D 源
+    │   └── replay_source.py           # 离线 RGB-D (.npz) / 视频回放源
+    ├── runtime/                       # 后台服务、发布、录制与 Web
+    │   ├── service.py                 # 多线程后台推理/发布/录制/热切换编排
+    │   ├── publishers.py              # ZMQ PUB / UDP 广播发布器
+    │   ├── recorder.py                # 异步 JSONL + MP4 + RGB-D 录制器
+    │   ├── web.py                     # FastAPI + 同步二进制 WebSocket 后端
+    │   └── web_static/                # 暗色极简 Canvas 前端 (index.html / style.css / app.js)
+    ├── training/                      # 数据准备、模型微调与 TensorRT 导出
+    │   ├── prepare_hoop.py / train_hoop.py
+    │   ├── prepare_ball.py / train_ball.py
+    │   └── export_trt.py              # TensorRT FP16 / ONNX 导出
+    └── cli/                           # 命令行入口
+        ├── server.py                  # rimsight-server
+        ├── live.py                    # rimsight-live
+        ├── listen.py                  # rimsight-listen
+        ├── ctl.py                     # rimsight-ctl
+        └── predict.py                 # rimsight-predict
 ```

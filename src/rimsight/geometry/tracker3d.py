@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .depth_solver import _quat_slerp_wxyz
-from .geometry3d import Marker3D, RigidBody3D
-from .tracker import OneEuroFilter
+from ..perception.hoop import OneEuroFilter
+from .depth import _quat_slerp_wxyz
+from .pnp import Marker3D, RigidBody3D
 
 
 class RigidBody3DTracker:

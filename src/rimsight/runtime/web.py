@@ -18,8 +18,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .camera import list_cameras
-from .pipeline import colorize_depth_m
+from ..pipeline import colorize_depth_m
+from ..sources.discovery import list_cameras
 from .service import RimSightService
 
 WEB_STATIC_DIR = Path(__file__).resolve().parent / "web_static"
