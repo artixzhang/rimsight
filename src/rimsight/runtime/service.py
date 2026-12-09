@@ -204,6 +204,8 @@ class RimSightService:
             return {"ok": False, "error": "patch must be a JSON object"}
         with self._cfg_lock:
             self.cfg.apply_patch(patch)
+            if self.provider is not None and hasattr(self.provider, "cfg"):
+                self.provider.cfg = self.cfg.camera
             if self.pipeline is not None:
                 self.pipeline.sync_from_config()
             updated = self.cfg.to_dict()
@@ -247,7 +249,125 @@ class RimSightService:
                 with self._cfg_lock:
                     self.pipeline.reset_trackers()
             return {"ok": True}
+        if cmd == "get_camera_settings":
+            return self.get_camera_settings()
+        if cmd == "patch_camera_settings":
+            return self.patch_camera_settings(
+                req.get("patch") or {}, reopen=bool(req.get("reopen", False))
+            )
+        if cmd == "reset_camera_settings":
+            return self.reset_camera_settings(
+                section=req.get("section"), reopen=bool(req.get("reopen", False))
+            )
+        if cmd == "save_camera_settings":
+            return self.save_camera_settings(req.get("path"))
         return {"ok": False, "error": f"unknown command '{cmd}'"}
+
+    def _reopen_active_provider(self) -> dict[str, Any]:
+        """Close and reopen the current provider in-place, preserving its updated in-memory settings."""
+        with self._provider_lock:
+            prov = self.provider
+            if prov is None:
+                return {"ok": False, "error": "no active camera provider"}
+            self._capture_stop.set()
+            if self._capture_thread is not None and self._capture_thread.is_alive():
+                self._capture_thread.join(timeout=3.0)
+            try:
+                prov.close()
+            except Exception:
+                pass
+            try:
+                prov.open()
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+
+            with self._cfg_lock:
+                if self.pipeline is not None:
+                    self.pipeline.reset_trackers()
+            with self._mailbox_cond:
+                self._latest_rgbd = None
+                self._capture_eof = False
+            self._capture_stop.clear()
+            self._capture_thread = threading.Thread(
+                target=self._capture_loop, name="rimsight-capture", daemon=True
+            )
+            self._capture_thread.start()
+            if self._infer_thread is None or not self._infer_thread.is_alive():
+                self._infer_thread = threading.Thread(
+                    target=self._infer_loop, name="rimsight-infer", daemon=True
+                )
+                self._infer_thread.start()
+            return {"ok": True, "camera": prov.label}
+
+    def get_camera_settings(self) -> dict[str, Any]:
+        """Return backend-specific hardware settings schema & values (None if backend has none)."""
+        prov = self.provider
+        if prov is None:
+            return {"ok": True, "backend": self.cfg.camera.backend, "schema": None}
+        return {"ok": True, "backend": prov.backend_name, "schema": prov.get_settings_schema()}
+
+    def patch_camera_settings(
+        self, patch: dict[str, Any], *, reopen: bool = False
+    ) -> dict[str, Any]:
+        """Apply backend-specific settings live; optionally reopen camera in-place when init params changed."""
+        if not isinstance(patch, dict):
+            return {"ok": False, "error": "patch must be a JSON object"}
+        prov = self.provider
+        if prov is None:
+            return {"ok": False, "error": "no active camera provider"}
+        with self._cfg_lock:
+            res = prov.apply_settings(patch)
+        needs_reopen = bool(res.get("requires_reopen", False))
+        reopened = False
+        if reopen and (needs_reopen or bool(res.get("changed"))):
+            rp = self._reopen_active_provider()
+            if not rp.get("ok"):
+                return rp
+            reopened = True
+            needs_reopen = False
+        return {
+            "ok": True,
+            "backend": prov.backend_name,
+            "changed": res.get("changed", []),
+            "requires_reopen": needs_reopen,
+            "reopened": reopened,
+            "schema": prov.get_settings_schema(),
+        }
+
+    def reset_camera_settings(
+        self, *, section: str | None = None, reopen: bool = False
+    ) -> dict[str, Any]:
+        """Reset backend-specific hardware settings (e.g. ISP image defaults)."""
+        prov = self.provider
+        if prov is None:
+            return {"ok": False, "error": "no active camera provider"}
+        with self._cfg_lock:
+            res = prov.reset_settings(section)
+        needs_reopen = bool(res.get("requires_reopen", False))
+        reopened = False
+        if reopen and needs_reopen:
+            rp = self._reopen_active_provider()
+            if not rp.get("ok"):
+                return rp
+            reopened = True
+            needs_reopen = False
+        return {
+            "ok": True,
+            "backend": prov.backend_name,
+            "requires_reopen": needs_reopen,
+            "reopened": reopened,
+            "schema": prov.get_settings_schema(),
+        }
+
+    def save_camera_settings(self, path: str | None = None) -> dict[str, Any]:
+        """Persist backend-specific camera settings to its standalone YAML profile."""
+        prov = self.provider
+        if prov is None:
+            return {"ok": False, "error": "no active camera provider"}
+        saved = prov.save_settings(path)
+        if saved is None:
+            return {"ok": False, "error": f"backend '{prov.backend_name}' has no standalone settings file"}
+        return {"ok": True, "backend": prov.backend_name, "path": saved}
 
     def switch_camera(self, camera_patch: dict[str, Any]) -> dict[str, Any]:
         """Hot-switch camera backend/source/resolution at runtime without stopping the server."""

@@ -34,7 +34,7 @@ class CameraConfig:
     height: int = 720
     fps: int = 60
     mirror: bool = False
-    zed_depth_mode: str = "NEURAL"  # "PERFORMANCE" | "QUALITY" | "ULTRA" | "NEURAL" | "NEURAL_PLUS"
+    settings_file: str | None = None  # optional standalone camera profile YAML (defaults to configs/cameras/<backend>.yaml)
     intrinsics: CameraIntrinsicsConfig = field(default_factory=CameraIntrinsicsConfig)
 
 
@@ -76,6 +76,7 @@ class SolverConfig:
     occlusion_completion: bool = True
     min_depth_m: float = 0.35
     max_depth_m: float = 15.0
+    depth_colormap: str = "gray"  # "gray" | "gray_inv" | "bone" | "inferno" | "turbo"
 
 
 @dataclass

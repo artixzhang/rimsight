@@ -124,7 +124,9 @@ uv run rimsight-train-ball --model yolo26n.pt --data datasets/ball_det/data.yaml
 rimsight/
 ├── pyproject.toml                     # 包元数据、可选 zed extra、CLI 入口
 ├── uv.lock                            # 跨平台依赖锁定
-├── configs/rimsight.yaml              # 实物尺寸、3D 解算、跟踪、网络与录制配置
+├── configs/
+│   ├── rimsight.yaml                  # 核心配置：通用相机选择、实物尺寸、3D 解算、跟踪、网络与录制
+│   └── cameras/zed.yaml               # 独立的 ZED 2i 专属硬件配置文件（深度模型/精度/置信度/ISP）
 ├── docs/PROTOCOL.md                   # 跨项目通信协议、RPC、录制与 Web API 文档
 ├── weights/
 │   ├── hoop-yolo26s-pose.pt           # 篮板 4 角点 + 根部关键点模型
@@ -144,7 +146,7 @@ rimsight/
     │   ├── base.py                    # CameraProvider / RGBDFrame 抽象接口
     │   ├── discovery.py               # 跨平台摄像头枚举（自动跳过 iPhone / OBS）
     │   ├── opencv_source.py           # 单目 OpenCV 源
-    │   ├── zed_source.py              # 惰性导入 pyzed 的 ZED 2i RGB-D 源
+    │   ├── zed/                       # 解耦的 ZED 2i 子模块 (惰性 pyzed + 深度/ISP 硬件配置)
     │   └── replay_source.py           # 离线 RGB-D (.npz) / 视频回放源
     ├── runtime/                       # 后台服务、发布、录制与 Web
     │   ├── service.py                 # 多线程后台推理/发布/录制/热切换编排

@@ -171,19 +171,43 @@ class SceneFrame:
         return base
 
 
+DEPTH_COLORMAPS = ("gray", "gray_inv", "bone", "inferno", "turbo")
+
+
 def colorize_depth_m(
     depth_m: np.ndarray,
     min_d: float = 0.35,
     max_d: float = 10.0,
+    colormap: str = "gray",
 ) -> np.ndarray:
-    """Render a clean BGR Turbo depth colormap with invalid pixels masked black."""
+    """Render a BGR depth preview with perceptual log scaling (gray | gray_inv | bone | inferno | turbo)."""
+    style = (colormap or "gray").strip().lower()
     valid = np.isfinite(depth_m) & (depth_m >= min_d) & (depth_m <= max_d)
     norm = np.zeros(depth_m.shape[:2], dtype=np.uint8)
     if np.any(valid):
-        scaled = (depth_m[valid] - min_d) / max(max_d - min_d, 1e-3)
-        norm[valid] = np.clip((1.0 - scaled) * 255.0, 0.0, 255.0).astype(np.uint8)
-    colored = cv2.applyColorMap(norm, cv2.COLORMAP_TURBO)
-    colored[~valid] = (18, 18, 18)
+        # Perceptual log scaling prevents near-range white blowout while keeping far-range contrast
+        span = max(max_d - min_d, 1e-3)
+        scaled = np.log1p(np.clip(depth_m[valid] - min_d, 0.0, span)) / np.log1p(span)
+        if style == "gray_inv":
+            # Near dark -> far bright (valid near pixels >= 16 so they stay distinct from invalid black)
+            norm[valid] = np.clip(16.0 + scaled * 239.0, 16.0, 255.0).astype(np.uint8)
+        else:
+            # Near bright -> far dark (keep valid far pixels >= 14 so they stay distinct from invalid black)
+            norm[valid] = np.clip(255.0 - scaled * 241.0, 14.0, 255.0).astype(np.uint8)
+
+    if style in ("gray", "gray_inv", "grayscale"):
+        colored = cv2.cvtColor(norm, cv2.COLOR_GRAY2BGR)
+        colored[~valid] = (0, 0, 0)
+        return colored
+
+    cmap_table = {
+        "bone": cv2.COLORMAP_BONE,
+        "inferno": cv2.COLORMAP_INFERNO,
+        "turbo": cv2.COLORMAP_TURBO,
+    }
+    cmap = cmap_table.get(style, cv2.COLORMAP_TURBO)
+    colored = cv2.applyColorMap(norm, cmap)
+    colored[~valid] = (14, 14, 14)
     return colored
 
 

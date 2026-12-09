@@ -4,24 +4,31 @@ from __future__ import annotations
 
 import platform
 import time
+from typing import TYPE_CHECKING
 
 import cv2
 
+from .base import CameraIntrinsics, CameraProvider, RGBDFrame
 from .discovery import (
     CameraInfo,
     open_video_capture,
     rank_cameras,
     resolve_camera_source,
 )
-from ..config import CameraConfig, CameraIntrinsicsConfig
-from .base import CameraIntrinsics, CameraProvider, RGBDFrame
+
+if TYPE_CHECKING:
+    from ..config import CameraConfig
 
 
 class OpenCVSource(CameraProvider):
     """Monocular RGB provider backed by OpenCV with smart macOS/Linux camera selection."""
 
     def __init__(self, cfg: CameraConfig | None = None) -> None:
-        self.cfg = cfg if cfg is not None else CameraConfig()
+        if cfg is None:
+            from ..config import CameraConfig as _CameraConfig
+
+            cfg = _CameraConfig()
+        self.cfg = cfg
         self._cap: cv2.VideoCapture | None = None
         self._resolved_source: int | str = self.cfg.source
         self._cam_info: CameraInfo | None = None
@@ -74,6 +81,8 @@ class OpenCVSource(CameraProvider):
         return float(self.cfg.fps or 30.0)
 
     def _build_intrinsics(self, width: int, height: int) -> CameraIntrinsics:
+        from ..config import CameraIntrinsicsConfig
+
         intr_cfg = self.cfg.intrinsics if self.cfg.intrinsics is not None else CameraIntrinsicsConfig()
         return CameraIntrinsics.from_config(intr_cfg, width, height)
 

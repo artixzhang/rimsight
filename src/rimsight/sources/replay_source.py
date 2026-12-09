@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
-from ..config import CameraConfig, CameraIntrinsicsConfig
 from .base import CameraIntrinsics, CameraProvider, RGBDFrame
+
+if TYPE_CHECKING:
+    from ..config import CameraConfig
 
 
 class ReplaySource(CameraProvider):
@@ -104,6 +107,10 @@ class ReplaySource(CameraProvider):
                     if "depth_m" in data.files
                     else None
                 )
+                if self.cfg.mirror:
+                    color = cv2.flip(color, 1)
+                    if depth is not None:
+                        depth = cv2.flip(depth, 1)
                 ts_ns = int(data["timestamp_ns"]) if "timestamp_ns" in data.files else time.time_ns()
                 h, w = color.shape[:2]
                 if "K" in data.files:
@@ -120,6 +127,8 @@ class ReplaySource(CameraProvider):
                 elif self._intrinsics is not None:
                     intr = self._intrinsics
                 else:
+                    from ..config import CameraIntrinsicsConfig
+
                     intr = CameraIntrinsics.from_config(self.cfg.intrinsics or CameraIntrinsicsConfig(), w, h)
             self._frame_id += 1
             return RGBDFrame(
@@ -139,8 +148,12 @@ class ReplaySource(CameraProvider):
                     ok, frame = self._cap.read()
                 if not ok or frame is None:
                     return None
+            if self.cfg.mirror:
+                frame = cv2.flip(frame, 1)
             h, w = frame.shape[:2]
             if self._intrinsics is None or self._intrinsics.width != w or self._intrinsics.height != h:
+                from ..config import CameraIntrinsicsConfig
+
                 self._intrinsics = CameraIntrinsics.from_config(
                     self.cfg.intrinsics or CameraIntrinsicsConfig(), w, h
                 )

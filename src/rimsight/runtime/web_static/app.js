@@ -15,6 +15,10 @@
   let latestMeta = null;
   let isRecording = false;
   let toastTimer = null;
+  let camSchema = null;
+  let camPendingInit = {};
+  let camPatchTimer = null;
+  let camPatchQueue = {};
 
   function showToast(msg, isError = false) {
     const el = $("toast");
@@ -38,15 +42,24 @@
   }
 
   // ---------- High-DPI Vector Canvas Rendering ----------
-  function resizeCanvas() {
+  function sizeCanvasToFit(imgW, imgH) {
     const rect = stage.getBoundingClientRect();
+    const maxW = Math.max(1, rect.width);
+    const maxH = Math.max(1, rect.height);
+    const scale = Math.min(maxW / imgW, maxH / imgH);
+    const cssW = Math.max(1, Math.round(imgW * scale));
+    const cssH = Math.max(1, Math.round(imgH * scale));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(rect.width * dpr));
-    const h = Math.max(1, Math.round(rect.height * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    const pxW = Math.max(1, Math.round(cssW * dpr));
+    const pxH = Math.max(1, Math.round(cssH * dpr));
+
+    if (canvas.style.width !== `${cssW}px`) canvas.style.width = `${cssW}px`;
+    if (canvas.style.height !== `${cssH}px`) canvas.style.height = `${cssH}px`;
+    if (canvas.width !== pxW || canvas.height !== pxH) {
+      canvas.width = pxW;
+      canvas.height = pxH;
     }
+    return { vw: cssW, vh: cssH, dpr };
   }
 
   function drawBadge(x, y, text, accentColor, maxW, maxH) {
@@ -73,43 +86,25 @@
   }
 
   function renderFrame() {
-    resizeCanvas();
-    const cw = canvas.width;
-    const ch = canvas.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    const vw = cw / dpr;
-    const vh = ch / dpr;
-
-    ctx.fillStyle = "#05070b";
-    ctx.fillRect(0, 0, vw, vh);
-
-    if (!latestBitmap || !latestMeta) {
-      ctx.restore();
-      return;
-    }
+    if (!latestBitmap || !latestMeta) return;
 
     const imgW = latestBitmap.width;
     const imgH = latestBitmap.height;
-    const scale = Math.min(vw / imgW, vh / imgH);
-    const drawW = imgW * scale;
-    const drawH = imgH * scale;
-    const ox = (vw - drawW) * 0.5;
-    const oy = (vh - drawH) * 0.5;
+    const { vw, vh, dpr } = sizeCanvasToFit(imgW, imgH);
 
-    ctx.drawImage(latestBitmap, ox, oy, drawW, drawH);
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.drawImage(latestBitmap, 0, 0, vw, vh);
 
     // Coordinate mapper from original RGB pixel coordinates to canvas CSS pixels
     const srcW = (latestMeta.image_size && latestMeta.image_size[0]) || imgW;
     const srcH = (latestMeta.image_size && latestMeta.image_size[1]) || imgH;
     // In split view, RGB sits on the left half of imgW
-    const rgbDrawW = latestMeta.view === "split" ? drawW * 0.5 : drawW;
+    const rgbDrawW = latestMeta.view === "split" ? vw * 0.5 : vw;
     const sx = rgbDrawW / srcW;
-    const sy = drawH / srcH;
-    const mapX = (px) => ox + px * sx;
-    const mapY = (py) => oy + py * sy;
+    const sy = vh / srcH;
+    const mapX = (px) => px * sx;
+    const mapY = (py) => py * sy;
 
     // 1. Backboard translucent light-blue mask
     if (layers.masks && Array.isArray(latestMeta.hoops_2d)) {
@@ -465,6 +460,7 @@
       }
       $("cfg-det-mode").value = c.detection.mode;
       $("cfg-solver-mode").value = c.solver.mode;
+      $("cfg-depth-cmap").value = c.solver.depth_colormap || "gray";
 
       $("sw-depth").checked = c.solver.depth_enabled;
       $("sw-pnp").checked = c.solver.pnp_enabled;
@@ -552,6 +548,284 @@
     } catch (_) {}
   }
 
+  async function loadCameraSettings() {
+    const tabBtn = $("tab-btn-camera");
+    const tabsEl = $("inspector-tabs");
+    const root = $("camera-settings-root");
+    try {
+      const res = await api("/api/camera/settings");
+      camSchema = res.schema || null;
+      camPendingInit = {};
+      if (!camSchema) {
+        tabBtn.classList.add("hidden");
+        tabsEl.classList.remove("has-cam-tab");
+        if (tabBtn.classList.contains("active")) {
+          document.querySelector('.tab-btn[data-tab="source"]')?.click();
+        }
+        root.innerHTML = "";
+        return;
+      }
+      tabBtn.textContent = camSchema.title || "Camera";
+      tabBtn.classList.remove("hidden");
+      tabsEl.classList.add("has-cam-tab");
+      renderCameraSettings(camSchema);
+    } catch (_) {
+      tabBtn.classList.add("hidden");
+      tabsEl.classList.remove("has-cam-tab");
+    }
+  }
+
+  function flushLiveCameraPatch() {
+    const patch = camPatchQueue;
+    camPatchQueue = {};
+    camPatchTimer = null;
+    if (!Object.keys(patch).length) return;
+    api("/api/camera/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ patch, reopen: false }),
+    }).catch((err) => showToast(`Camera setting error: ${err.message}`, true));
+  }
+
+  function queueLiveCameraPatch(key, value) {
+    camPatchQueue[key] = value;
+    if (!camPatchTimer) {
+      camPatchTimer = setTimeout(flushLiveCameraPatch, 60);
+    }
+  }
+
+  function fmtCtrlVal(ctrl, val) {
+    const step = Number(ctrl.step || 1);
+    const num = Number(val);
+    const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+    const base = Number.isFinite(num) ? num.toFixed(digits) : String(val);
+    return ctrl.unit ? `${base} ${ctrl.unit}` : base;
+  }
+
+  function renderCameraSettings(schema) {
+    const root = $("camera-settings-root");
+    root.innerHTML = "";
+    const vals = { ...(schema.values || {}) };
+
+    const updateDisabledStates = () => {
+      root.querySelectorAll("[data-disabled-key]").forEach((el) => {
+        const depKey = el.dataset.disabledKey;
+        const depEq = el.dataset.disabledEq === "true";
+        const isDis = Boolean(vals[depKey]) === depEq;
+        el.classList.toggle("disabled", isDis);
+      });
+    };
+
+    schema.sections.forEach((sec, secIdx) => {
+      if (secIdx > 0) {
+        const div = document.createElement("div");
+        div.className = "divider";
+        root.appendChild(div);
+      }
+
+      const secEl = document.createElement("div");
+      secEl.className = "cam-sec";
+
+      const head = document.createElement("div");
+      head.className = "cam-sec-head";
+      head.innerHTML = `<span class="cam-sec-title">${sec.title}</span>`;
+      if (sec.resettable) {
+        const btnRst = document.createElement("button");
+        btnRst.className = "btn btn-ghost btn-xs";
+        btnRst.textContent = "Reset";
+        btnRst.addEventListener("click", async () => {
+          try {
+            const r = await api("/api/camera/settings/reset", {
+              method: "POST",
+              body: JSON.stringify({ section: sec.id, reopen: false }),
+            });
+            if (r.schema) {
+              camSchema = r.schema;
+              renderCameraSettings(camSchema);
+            }
+            showToast(`${sec.title} reset to defaults`);
+          } catch (err) {
+            showToast(`Reset failed: ${err.message}`, true);
+          }
+        });
+        head.appendChild(btnRst);
+      }
+      secEl.appendChild(head);
+
+      let applyInitBtn = null;
+      const markInitDirty = (key, val) => {
+        camPendingInit[key] = val;
+        if (applyInitBtn) {
+          applyInitBtn.classList.add("btn-pending");
+          applyInitBtn.textContent = "Apply & Reopen *";
+        }
+      };
+
+      for (const ctrl of sec.controls) {
+        const curVal = vals[ctrl.key];
+
+        if (ctrl.type === "segmented") {
+          const wrap = document.createElement("div");
+          wrap.className = "field-row";
+          const lbl = document.createElement("label");
+          lbl.textContent = ctrl.label;
+          wrap.appendChild(lbl);
+
+          const seg = document.createElement("div");
+          seg.className = "cam-seg";
+          seg.style.gridTemplateColumns = `repeat(${ctrl.options.length}, 1fr)`;
+          for (const opt of ctrl.options) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "cam-seg-btn" + (String(curVal).toUpperCase() === opt.value ? " active" : "");
+            b.textContent = opt.label;
+            b.addEventListener("click", () => {
+              seg.querySelectorAll(".cam-seg-btn").forEach((x) => x.classList.remove("active"));
+              b.classList.add("active");
+              vals[ctrl.key] = opt.value;
+              if (sec.requires_reopen) markInitDirty(ctrl.key, opt.value);
+              else queueLiveCameraPatch(ctrl.key, opt.value);
+            });
+            seg.appendChild(b);
+          }
+          wrap.appendChild(seg);
+          secEl.appendChild(wrap);
+        } else if (ctrl.type === "slider") {
+          const wrap = document.createElement("div");
+          wrap.className = "slider-row";
+          if (ctrl.disabled_when) {
+            wrap.dataset.disabledKey = ctrl.disabled_when.key;
+            wrap.dataset.disabledEq = String(ctrl.disabled_when.equals);
+          }
+          const sh = document.createElement("div");
+          sh.className = "slider-head";
+          const lbl = document.createElement("label");
+          lbl.textContent = ctrl.label;
+          const valEl = document.createElement("span");
+          valEl.className = "mono";
+          valEl.textContent = fmtCtrlVal(ctrl, curVal);
+          sh.append(lbl, valEl);
+
+          const inp = document.createElement("input");
+          inp.type = "range";
+          inp.min = String(ctrl.min);
+          inp.max = String(ctrl.max);
+          inp.step = String(ctrl.step || 1);
+          inp.value = String(curVal);
+          inp.addEventListener("input", () => {
+            const v = Number(ctrl.step || 1) < 1 ? parseFloat(inp.value) : parseInt(inp.value, 10);
+            vals[ctrl.key] = v;
+            valEl.textContent = fmtCtrlVal(ctrl, v);
+            if (sec.requires_reopen) markInitDirty(ctrl.key, v);
+            else queueLiveCameraPatch(ctrl.key, v);
+          });
+
+          wrap.append(sh, inp);
+          secEl.appendChild(wrap);
+        } else if (ctrl.type === "toggle") {
+          const lbl = document.createElement("label");
+          lbl.className = "toggle-item";
+          const sp = document.createElement("span");
+          sp.textContent = ctrl.label;
+          const inp = document.createElement("input");
+          inp.type = "checkbox";
+          inp.className = "switch";
+          inp.checked = Boolean(curVal);
+          inp.addEventListener("change", () => {
+            vals[ctrl.key] = inp.checked;
+            updateDisabledStates();
+            if (sec.requires_reopen) markInitDirty(ctrl.key, inp.checked);
+            else queueLiveCameraPatch(ctrl.key, inp.checked);
+          });
+          lbl.append(sp, inp);
+          secEl.appendChild(lbl);
+        }
+      }
+
+      if (sec.requires_reopen) {
+        applyInitBtn = document.createElement("button");
+        applyInitBtn.className = "btn btn-ghost";
+        applyInitBtn.textContent = "Apply & Reopen";
+        applyInitBtn.addEventListener("click", async () => {
+          const patch = Object.keys(camPendingInit).length
+            ? { ...camPendingInit }
+            : Object.fromEntries(sec.controls.map((c) => [c.key, vals[c.key]]));
+          applyInitBtn.disabled = true;
+          applyInitBtn.textContent = "Reopening camera...";
+          showToast("Applying ZED init settings (reopening)...");
+          try {
+            const r = await api("/api/camera/settings", {
+              method: "PATCH",
+              body: JSON.stringify({ patch, reopen: true }),
+            });
+            camPendingInit = {};
+            if (r.schema) {
+              camSchema = r.schema;
+              renderCameraSettings(camSchema);
+            }
+            showToast("ZED depth settings applied");
+          } catch (err) {
+            showToast(`Apply failed: ${err.message}`, true);
+            applyInitBtn.disabled = false;
+            applyInitBtn.textContent = "Apply & Reopen *";
+          }
+        });
+        secEl.appendChild(applyInitBtn);
+      }
+
+      root.appendChild(secEl);
+    });
+
+    const footerDiv = document.createElement("div");
+    footerDiv.className = "divider";
+    root.appendChild(footerDiv);
+
+    const actions = document.createElement("div");
+    actions.className = "actions-row";
+    const btnAllReset = document.createElement("button");
+    btnAllReset.className = "btn btn-ghost";
+    btnAllReset.textContent = "Reset All";
+    btnAllReset.addEventListener("click", async () => {
+      try {
+        const r = await api("/api/camera/settings/reset", {
+          method: "POST",
+          body: JSON.stringify({ section: "all", reopen: true }),
+        });
+        if (r.schema) {
+          camSchema = r.schema;
+          renderCameraSettings(camSchema);
+        }
+        showToast("All ZED settings reset");
+      } catch (err) {
+        showToast(`Reset failed: ${err.message}`, true);
+      }
+    });
+    const btnSave = document.createElement("button");
+    btnSave.className = "btn btn-primary";
+    btnSave.textContent = `Save ${schema.title || "Camera"} YAML`;
+    btnSave.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/camera/settings/save", { method: "POST", body: "{}" });
+        showToast(`Saved -> ${res.path}`);
+      } catch (err) {
+        showToast(`Save failed: ${err.message}`, true);
+      }
+    });
+    actions.append(btnAllReset, btnSave);
+    root.appendChild(actions);
+
+    if (schema.settings_path) {
+      const pathNote = document.createElement("div");
+      pathNote.className = "subtle-text mono";
+      pathNote.style.marginTop = "6px";
+      pathNote.style.fontSize = "10.5px";
+      pathNote.style.wordBreak = "break-all";
+      pathNote.textContent = `Profile: ${schema.settings_path}`;
+      root.appendChild(pathNote);
+    }
+
+    updateDisabledStates();
+  }
+
   async function patchConfig(patch, toastMsg = null) {
     try {
       await api("/api/config", { method: "PATCH", body: JSON.stringify(patch) });
@@ -630,6 +904,7 @@
         method: "POST",
         body: JSON.stringify({ backend, source }),
       });
+      await loadCameraSettings();
       showToast(`Active camera: ${res.camera}`);
     } catch (err) {
       showToast(`Switch failed: ${err.message}`, true);
@@ -639,6 +914,7 @@
   // Mode & toggles
   $("cfg-det-mode").addEventListener("change", (e) => patchConfig({ detection: { mode: e.target.value } }));
   $("cfg-solver-mode").addEventListener("change", (e) => patchConfig({ solver: { mode: e.target.value } }));
+  $("cfg-depth-cmap").addEventListener("change", (e) => patchConfig({ solver: { depth_colormap: e.target.value } }));
   $("sw-depth").addEventListener("change", (e) => patchConfig({ solver: { depth_enabled: e.target.checked } }));
   $("sw-pnp").addEventListener("change", (e) => patchConfig({ solver: { pnp_enabled: e.target.checked } }));
   $("sw-size-prior").addEventListener("change", (e) => patchConfig({ solver: { use_physical_size_prior: e.target.checked } }));
@@ -725,6 +1001,7 @@
   // Boot
   loadCameras();
   loadConfigAndStatus();
+  loadCameraSettings();
   loadRecordings();
   connectWS();
 })();

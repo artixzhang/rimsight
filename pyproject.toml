@@ -61,6 +61,7 @@ packages = ["src/rimsight"]
 include = [
     "src/rimsight",
     "configs/rimsight.yaml",
+    "configs/cameras/zed.yaml",
     "weights/hoop-yolo26s-pose.pt",
     "weights/ball-yolo26n.pt",
     "README.md",

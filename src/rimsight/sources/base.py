@@ -5,12 +5,13 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 
-from ..config import CameraIntrinsicsConfig
+if TYPE_CHECKING:
+    from ..config import CameraIntrinsicsConfig
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,31 @@ class CameraProvider(ABC):
     @property
     def fps(self) -> float:
         return 30.0
+
+    @property
+    def backend_name(self) -> str:
+        """Short identifier of this camera backend (e.g. 'opencv', 'zed', 'replay')."""
+        return self.__class__.__name__.lower()
+
+    def get_settings_schema(self) -> dict[str, Any] | None:
+        """Optional declarative schema & current values for backend-specific hardware settings."""
+        return None
+
+    def apply_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """Apply backend-specific settings live; reports whether a camera reopen is required."""
+        return {"applied": False, "requires_reopen": False}
+
+    def reset_settings(self, section: str | None = None) -> dict[str, Any]:
+        """Reset backend-specific settings (optionally scoped to a section) to factory defaults."""
+        return {"applied": False, "requires_reopen": False}
+
+    def save_settings(self, path: str | None = None) -> str | None:
+        """Persist backend-specific settings to its standalone YAML profile; returns saved path or None."""
+        return None
+
+    def depth_preview_range(self) -> tuple[float, float] | None:
+        """Optional (min_m, max_m) depth visualization range preferred by this backend."""
+        return None
 
     def __enter__(self) -> "CameraProvider":
         self.open()

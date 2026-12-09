@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import signal
 import socket
+import sys
 import time
 
 from ..config import load_config, resolve_default_config_path
@@ -53,8 +54,8 @@ def main() -> None:
     parser.add_argument(
         "--status-interval",
         type=float,
-        default=2.0,
-        help="Periodic terminal status log interval in seconds (0 disables periodic prints)",
+        default=0.5,
+        help="In-place terminal status refresh interval in seconds (0 disables status line)",
     )
     args = parser.parse_args()
 
@@ -134,6 +135,8 @@ def main() -> None:
         print("[rimsight-server] web ui    : (disabled)")
     print("[rimsight-server] running (Ctrl+C to stop)...")
 
+    is_tty = sys.stdout.isatty()
+    inline_printed = False
     try:
         while not service._stop_event.is_set():
             if service._infer_thread is not None and not service._infer_thread.is_alive():
@@ -145,13 +148,22 @@ def main() -> None:
                 cur = service.get_status()
                 rec = cur["recording"]
                 rec_str = f"REC({rec['session']}:{rec['frames']}f)" if rec["active"] else "idle"
-                print(
-                    f"[rimsight-server] FPS={cur['fps']:5.1f} | seq={cur['seq']} | "
-                    f"basket={cur['basket_status']} | ball={cur['ball_status']} | {rec_str}"
+                line = (
+                    f"[rimsight-server] FPS={cur['fps']:5.1f} | seq={cur['seq']:<6d} | "
+                    f"basket={cur['basket_status']:<7s} | ball={cur['ball_status']:<7s} | {rec_str}"
                 )
+                if is_tty:
+                    sys.stdout.write(f"\r\033[K{line}")
+                    sys.stdout.flush()
+                    inline_printed = True
+                else:
+                    print(line, flush=True)
             else:
                 time.sleep(0.2)
     finally:
+        if inline_printed:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
         if web_runner is not None:
             web_runner.stop()
         service.stop()

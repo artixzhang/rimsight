@@ -117,8 +117,9 @@
 
         <!-- Tabbed Configuration -->
         <section class="card card-grow">
-          <div class="tabs" role="tablist">
-            <button class="tab-btn active" data-tab="source">Source &amp; 3D</button>
+          <div class="tabs" id="inspector-tabs" role="tablist">
+            <button class="tab-btn active" data-tab="source">Source</button>
+            <button class="tab-btn hidden" data-tab="camera" id="tab-btn-camera">Camera</button>
             <button class="tab-btn" data-tab="physical">Physical</button>
             <button class="tab-btn" data-tab="network">Network</button>
           </div>
@@ -170,6 +171,17 @@
               </div>
             </div>
 
+            <div class="field-row">
+              <label>Depth View Style</label>
+              <select id="cfg-depth-cmap" class="input">
+                <option value="gray">Grayscale (Near Bright)</option>
+                <option value="gray_inv">Grayscale Inverted (Far Bright)</option>
+                <option value="bone">Bone (Cool Gray)</option>
+                <option value="inferno">Inferno (Thermal)</option>
+                <option value="turbo">Turbo (Rainbow)</option>
+              </select>
+            </div>
+
             <div class="toggle-list">
               <label class="toggle-item"><span>Depth Estimation</span><input type="checkbox" id="sw-depth" class="switch" /></label>
               <label class="toggle-item"><span>Monocular PnP</span><input type="checkbox" id="sw-pnp" class="switch" /></label>
@@ -184,6 +196,11 @@
               <button class="btn btn-ghost" id="btn-reset-trackers">Reset Trackers</button>
               <button class="btn btn-primary" id="btn-save-yaml-1">Save YAML</button>
             </div>
+          </div>
+
+          <!-- Dynamic Backend Hardware Settings Tab (e.g. ZED 2i sub-module) -->
+          <div class="tab-panel" id="tab-camera">
+            <div id="camera-settings-root"></div>
           </div>
 
           <!-- Tab 2: Physical & Detection -->

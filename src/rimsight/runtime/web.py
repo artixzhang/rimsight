@@ -111,6 +111,37 @@ def create_web_app(service: RimSightService) -> FastAPI:
         res = await asyncio.to_thread(service.switch_camera, body)
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
+    @app.get("/api/camera/settings")
+    async def api_get_camera_settings() -> dict[str, Any]:
+        return service.get_camera_settings()
+
+    @app.patch("/api/camera/settings")
+    async def api_patch_camera_settings(body: dict[str, Any]) -> JSONResponse:
+        if "patch" in body and isinstance(body["patch"], dict):
+            patch = body["patch"]
+            reopen = bool(body.get("reopen", False))
+        else:
+            reopen = bool(body.pop("reopen", False)) if isinstance(body, dict) else False
+            patch = body
+        res = await asyncio.to_thread(service.patch_camera_settings, patch, reopen=reopen)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+    @app.post("/api/camera/settings/reset")
+    async def api_reset_camera_settings(body: dict[str, Any] | None = None) -> JSONResponse:
+        b = body if isinstance(body, dict) else {}
+        res = await asyncio.to_thread(
+            service.reset_camera_settings,
+            section=b.get("section"),
+            reopen=bool(b.get("reopen", False)),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+    @app.post("/api/camera/settings/save")
+    async def api_save_camera_settings(body: dict[str, Any] | None = None) -> JSONResponse:
+        path = body.get("path") if isinstance(body, dict) else None
+        res = await asyncio.to_thread(service.save_camera_settings, path)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
     @app.post("/api/record/start")
     async def api_record_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
         b = body if isinstance(body, dict) else {}
@@ -139,12 +170,17 @@ def create_web_app(service: RimSightService) -> FastAPI:
     async def ws_live(websocket: WebSocket) -> None:
         await websocket.accept()
         active_view = (websocket.query_params.get("view") or "rgb").strip().lower()
+        active_depth_cmap: str | None = (
+            websocket.query_params.get("depth_colormap")
+            or websocket.query_params.get("depth_style")
+            or None
+        )
         target_fps = max(5.0, min(60.0, float(websocket.query_params.get("fps") or 30.0)))
         jpeg_quality = max(40, min(95, int(websocket.query_params.get("quality") or 82)))
         min_period = 1.0 / target_fps
 
         async def _recv_controls() -> None:
-            nonlocal active_view, jpeg_quality
+            nonlocal active_view, active_depth_cmap, jpeg_quality
             try:
                 while True:
                     msg = await websocket.receive_text()
@@ -152,6 +188,9 @@ def create_web_app(service: RimSightService) -> FastAPI:
                     if isinstance(data, dict):
                         if data.get("view") in ("rgb", "depth", "split"):
                             active_view = str(data["view"])
+                        cmap_val = data.get("depth_colormap") or data.get("depth_style")
+                        if isinstance(cmap_val, str) and cmap_val.strip():
+                            active_depth_cmap = cmap_val.strip().lower()
                         if isinstance(data.get("quality"), int):
                             jpeg_quality = max(40, min(95, data["quality"]))
             except (WebSocketDisconnect, Exception):
@@ -180,17 +219,27 @@ def create_web_app(service: RimSightService) -> FastAPI:
                     continue
 
                 view = active_view
+                depth_cmap = active_depth_cmap or service.cfg.solver.depth_colormap
+                rng = service.provider.depth_preview_range() if service.provider is not None else None
+                if rng is not None:
+                    d_min, d_max = rng
+                else:
+                    d_min = float(service.cfg.solver.min_depth_m)
+                    d_max = float(min(service.cfg.solver.max_depth_m, 10.0))
+
                 if view == "depth" and depth_m is not None:
                     img_to_send = colorize_depth_m(
                         depth_m,
-                        service.cfg.solver.min_depth_m,
-                        min(service.cfg.solver.max_depth_m, 10.0),
+                        d_min,
+                        d_max,
+                        colormap=depth_cmap,
                     )
                 elif view == "split" and depth_m is not None:
                     d_vis = colorize_depth_m(
                         depth_m,
-                        service.cfg.solver.min_depth_m,
-                        min(service.cfg.solver.max_depth_m, 10.0),
+                        d_min,
+                        d_max,
+                        colormap=depth_cmap,
                     )
                     if d_vis.shape[:2] != color_bgr.shape[:2]:
                         d_vis = cv2.resize(d_vis, (color_bgr.shape[1], color_bgr.shape[0]))

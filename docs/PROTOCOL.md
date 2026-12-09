@@ -149,6 +149,9 @@
 | `/api/config` | `GET` / `PATCH` | 读取或热更新运行配置（物理尺寸、深度/PnP 开关、置信度、卡尔曼开关等） |
 | `/api/config/save` | `POST` | 将当前运行配置原子写回 `configs/rimsight.yaml` |
 | `/api/camera/switch` | `POST` | 运行中热切换相机后端（`opencv` / `zed` / `replay`）与数据源 |
+| `/api/camera/settings` | `GET` / `PATCH` | 获取或热更新当前相机后端专属子模块配置（如 ZED 2i 深度模型/精度/感知距离/置信度/ISP 亮度对比度曝光白平衡） |
+| `/api/camera/settings/save` | `POST` | 将当前相机专属配置写回独立 YAML 文件（如 `configs/cameras/zed.yaml`） |
+| `/api/camera/settings/reset` | `POST` | 重置相机子模块参数至默认值（可按 `section` 仅重置图像 ISP 参数） |
 | `/api/record/start` / `/api/record/stop` | `POST` | 一键启停异步录制 |
 | `/api/recordings` | `GET` | 列出最近录制会话元数据 |
 

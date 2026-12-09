@@ -11,7 +11,7 @@ camera:
   height: 720
   fps: 60
   mirror: false
-  zed_depth_mode: NEURAL   # PERFORMANCE | QUALITY | ULTRA | NEURAL | NEURAL_PLUS
+  settings_file: null      # 可选：指定相机专属配置文件路径；留空时自动加载 configs/cameras/<backend>.yaml（如 zed.yaml）
   intrinsics:
     fx: 0.0                # set > 0 if calibrated; otherwise estimated from hfov_deg
     fy: 0.0
@@ -37,6 +37,7 @@ solver:
   occlusion_completion: true
   min_depth_m: 0.35
   max_depth_m: 15.0
+  depth_colormap: gray        # gray | gray_inv | bone | inferno | turbo
 
 detection:
   mode: both                  # both | hoop | ball

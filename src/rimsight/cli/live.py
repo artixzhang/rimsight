@@ -238,7 +238,10 @@ def main() -> None:
                     pip_w = max(200, w // 4)
                     pip_h = max(120, int(round(pip_w * h / max(w, 1))))
                     depth_vis = colorize_depth_m(
-                        rgbd.depth_m, cfg.solver.min_depth_m, min(cfg.solver.max_depth_m, 10.0)
+                        rgbd.depth_m,
+                        cfg.solver.min_depth_m,
+                        min(cfg.solver.max_depth_m, 10.0),
+                        colormap=cfg.solver.depth_colormap,
                     )
                     pip = cv2.resize(depth_vis, (pip_w, pip_h), interpolation=cv2.INTER_NEAREST)
                     y0, x0 = h - pip_h - 10, w - pip_w - 10

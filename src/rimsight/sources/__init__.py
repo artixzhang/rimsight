@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from ..config import CameraConfig
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..config import CameraConfig
 from .base import CameraIntrinsics, CameraProvider, RGBDFrame
 from .discovery import (
     CameraInfo,
@@ -15,7 +18,7 @@ from .discovery import (
 )
 from .opencv_source import OpenCVSource
 from .replay_source import ReplaySource
-from .zed_source import ZedSource
+from .zed import ZedSettingsConfig, ZedSource
 
 
 def create_camera_source(
@@ -42,6 +45,7 @@ __all__ = [
     "OpenCVSource",
     "RGBDFrame",
     "ReplaySource",
+    "ZedSettingsConfig",
     "ZedSource",
     "classify_camera",
     "create_camera_source",
