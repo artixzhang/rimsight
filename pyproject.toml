@@ -21,21 +21,43 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Optional ZED 2i Python API (Stereolabs CDN wheels, matched to ZED SDK 5.5 on Linux x86_64 & Jetson aarch64).
-# Install on ZED hosts with: `uv sync --extra zed`
+# Optional ZED 2i Python API (Stereolabs CDN wheels on Linux x86_64 & Jetson aarch64).
+# Pick the extra matching your host's installed /usr/local/zed SDK version:
+#   - ZED SDK 5.5.x (e.g. desktop Linux / JetPack 6): `uv sync --extra zed`
+#   - ZED SDK 5.0.x (e.g. Unitree G1 JetPack 5.1.1) : `uv sync --extra zed50`
 zed = [
     "cython>=3.0.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyzed==5.5; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
+zed50 = [
+    "cython>=3.0.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "pyzed==5.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+]
+
+[tool.uv]
+conflicts = [
+    [
+        { extra = "zed" },
+        { extra = "zed50" },
+    ],
+]
 
 [tool.uv.sources]
 pyzed = [
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp310-cp310-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'" },
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp311-cp311-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'" },
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'" },
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp310-cp310-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'" },
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp311-cp311-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'" },
-    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp312-cp312-linux_aarch64.whl", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'" },
+    # ZED SDK 5.5 wheels (--extra zed)
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp310-cp310-linux_x86_64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp311-cp311-linux_x86_64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_x86_64/pyzed-5.5-cp312-cp312-linux_x86_64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp310-cp310-linux_aarch64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp311-cp311-linux_aarch64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.5/whl/linux_aarch64/pyzed-5.5-cp312-cp312-linux_aarch64.whl", extra = "zed", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'" },
+    # ZED SDK 5.0 wheels (--extra zed50, e.g. Unitree G1 JetPack 5 / L4T R35.3.1)
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_x86_64/pyzed-5.0-cp310-cp310-linux_x86_64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_x86_64/pyzed-5.0-cp311-cp311-linux_x86_64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_x86_64/pyzed-5.0-cp312-cp312-linux_x86_64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_aarch64/pyzed-5.0-cp310-cp310-linux_aarch64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_aarch64/pyzed-5.0-cp311-cp311-linux_aarch64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'" },
+    { url = "https://download.stereolabs.com/zedsdk/5.0/whl/linux_aarch64/pyzed-5.0-cp312-cp312-linux_aarch64.whl", extra = "zed50", marker = "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'" },
 ]
 
 [project.scripts]

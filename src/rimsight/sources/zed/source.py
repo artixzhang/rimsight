@@ -32,13 +32,22 @@ from .config import (
 def _import_pyzed() -> Any:
     try:
         import pyzed.sl as sl  # type: ignore[import-not-found]
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
         raise RuntimeError(
             "ZED SDK Python API ('pyzed') is not installed in the current environment.\n"
-            "On Linux x86_64 / Jetson Orin (with ZED SDK installed), enable the optional 'zed' extra:\n"
-            "  uv sync --extra zed\n"
-            "  uv run --extra zed rimsight-server --backend zed\n"
+            "Install the extra matching your local /usr/local/zed SDK version:\n"
+            "  - ZED SDK 5.5.x : uv sync --extra zed    && uv run --extra zed rimsight-server --backend zed\n"
+            "  - ZED SDK 5.0.x : uv sync --extra zed50  && uv run --extra zed50 rimsight-server --backend zed\n"
             "Or switch camera.backend to 'opencv' or 'replay' in configs/rimsight.yaml."
+        ) from exc
+    except ImportError as exc:
+        raise RuntimeError(
+            f"Failed to load installed 'pyzed' shared library ({exc}).\n"
+            "This almost always means the installed 'pyzed' wheel does not match your local /usr/local/zed SDK version.\n"
+            "Check your SDK version with: grep ZED_SDK_ /usr/local/zed/include/sl/Camera.hpp\n"
+            "Then sync the matching extra:\n"
+            "  - ZED SDK 5.5.x : uv sync --extra zed\n"
+            "  - ZED SDK 5.0.x : uv sync --extra zed50"
         ) from exc
     return sl
 

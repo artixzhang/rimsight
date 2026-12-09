@@ -29,11 +29,14 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # 普通设备（macOS / 无 ZED 单目摄像头）
 uv sync
 
-# 配备 ZED 2i 的 Linux x86_64 或 Jetson Orin（需先安装官方 ZED SDK 5.5）
+# 配备 ZED 2i 的 Linux x86_64 / JetPack 6（ZED SDK 5.5.x）
 uv sync --extra zed
+
+# 配备 ZED 2i 的 Unitree G1 / JetPack 5.1.1（ZED SDK 5.0.x）
+uv sync --extra zed50
 ```
 
-> `zed` 是标准可选依赖组（`[project.optional-dependencies]`），通过 `[tool.uv.sources]` 自动按架构（`x86_64` / `aarch64`）与 Python 版本拉取对应 `pyzed` wheel 并锁定在 `uv.lock` 中，不影响非 ZED 设备同步。
+> `zed`（SDK 5.5）与 `zed50`（SDK 5.0）是互斥可选依赖组，通过 `[tool.uv.sources]` 自动按架构（`x86_64` / `aarch64`）与 Python 版本拉取匹配 `pyzed` wheel 并锁定在 `uv.lock` 中，不影响非 ZED 设备同步。
 
 ---
 
