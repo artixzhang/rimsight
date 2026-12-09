@@ -2,7 +2,9 @@
 # Automatically loaded when `camera.backend: zed` (or override via `camera.settings_file` in configs/rimsight.yaml).
 # Editable manually or via the Web UI "ZED 2i" tab -> "Save ZED YAML".
 
-# --- Depth Initialisation (Apply & Reopen) ---
+# --- Capture & Depth Initialisation (Apply & Reopen) ---
+resolution: HD720                 # VGA (672x376) | HD720 (1280x720) | HD1080 (1920x1080) | HD2K (2208x1242)
+fps: 60                           # HD2K: 15 | HD1080: 15,30 | HD720: 15,30,60 | VGA: 15,30,60,100
 depth_mode: NEURAL                # NEURAL_LIGHT | NEURAL | NEURAL_PLUS
 depth_precision: FP16             # FP16 | INT8
 depth_min_m: 0.20                 # Minimum sensing distance (m)

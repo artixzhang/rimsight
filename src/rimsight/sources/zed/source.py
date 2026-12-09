@@ -43,13 +43,10 @@ def _import_pyzed() -> Any:
     return sl
 
 
-def _select_zed_resolution(sl: Any, width: int, height: int) -> Any:
-    if width >= 2200 or height >= 1200:
-        return getattr(sl.RESOLUTION, "HD2K", sl.RESOLUTION.HD1080)
-    if width >= 1900 or height >= 1000:
-        return getattr(sl.RESOLUTION, "HD1080", sl.RESOLUTION.HD720)
-    if width <= 700 or height <= 420:
-        return getattr(sl.RESOLUTION, "VGA", sl.RESOLUTION.HD720)
+def _select_zed_resolution(sl: Any, res_name: str) -> Any:
+    key = (res_name or "HD720").strip().upper()
+    if hasattr(sl.RESOLUTION, key):
+        return getattr(sl.RESOLUTION, key)
     return getattr(sl.RESOLUTION, "HD720", sl.RESOLUTION.AUTO)
 
 
@@ -236,8 +233,8 @@ class ZedSource(CameraProvider):
         z = self.zed_cfg
 
         init_params = sl.InitParameters()
-        init_params.camera_resolution = _select_zed_resolution(sl, self.cfg.width, self.cfg.height)
-        init_params.camera_fps = int(self.cfg.fps or 60)
+        init_params.camera_resolution = _select_zed_resolution(sl, z.resolution)
+        init_params.camera_fps = int(z.fps)
         init_params.depth_mode = _select_zed_depth_mode(sl, z.depth_mode)
         prec = _select_zed_depth_precision(sl, z.depth_precision)
         if prec is not None and hasattr(init_params, "depth_precision"):

@@ -59,6 +59,21 @@ def _list_recordings(output_dir: Path, limit: int = 12) -> list[dict[str, Any]]:
     return sessions
 
 
+def _detect_zed_available(service: RimSightService) -> tuple[bool, int]:
+    """Return (zed_available, device_count) without hard-requiring pyzed."""
+    if service.provider is not None and service.provider.backend_name == "zed":
+        return True, 1
+    if importlib.util.find_spec("pyzed") is None:
+        return False, 0
+    try:
+        import pyzed.sl as sl  # type: ignore[import-not-found]
+
+        devs = sl.Camera.get_device_list()
+        return len(devs) > 0, len(devs)
+    except Exception:
+        return False, 0
+
+
 def create_web_app(service: RimSightService) -> FastAPI:
     """Create the FastAPI application bound to a running RimSightService instance."""
     app = FastAPI(title="RimSight", docs_url=None, redoc_url=None)
@@ -77,10 +92,11 @@ def create_web_app(service: RimSightService) -> FastAPI:
     @app.get("/api/cameras")
     async def api_cameras() -> dict[str, Any]:
         cams = await asyncio.to_thread(list_cameras)
-        zed_available = importlib.util.find_spec("pyzed") is not None
+        zed_available, zed_count = await asyncio.to_thread(_detect_zed_available, service)
         return {
             "ok": True,
             "zed_available": zed_available,
+            "zed_count": zed_count,
             "cameras": [
                 {
                     "index": c.index,

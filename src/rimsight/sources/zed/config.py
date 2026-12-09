@@ -10,9 +10,30 @@ import yaml
 
 DEFAULT_ZED_CONFIG_RELPATH = Path("configs/cameras/zed.yaml")
 
+# Valid ZED 2i frame rates per resolution (Stereolabs official camera matrix)
+ZED_RESOLUTION_FPS: dict[str, tuple[int, ...]] = {
+    "VGA": (15, 30, 60, 100),
+    "HD720": (15, 30, 60),
+    "HD1080": (15, 30),
+    "HD2K": (15,),
+}
+
+
+def clamp_zed_fps(resolution: str, fps: int) -> int:
+    """Snap requested FPS to the closest valid FPS supported by the selected ZED resolution."""
+    valid = ZED_RESOLUTION_FPS.get(resolution.upper(), (15, 30, 60))
+    if fps in valid:
+        return fps
+    # Prefer highest supported FPS <= requested; otherwise minimum supported
+    le = [v for v in valid if v <= fps]
+    return max(le) if le else valid[0]
+
+
 # Fields that require re-opening the ZED camera (InitParameters)
 ZED_INIT_FIELDS = frozenset(
     {
+        "resolution",
+        "fps",
         "depth_mode",
         "depth_precision",
         "depth_min_m",
@@ -51,9 +72,11 @@ ZED_IMAGE_FIELDS = frozenset(
 
 @dataclass
 class ZedSettingsConfig:
-    """Self-contained ZED 2i depth initialisation, runtime filtering, and ISP camera settings."""
+    """Self-contained ZED 2i capture, depth initialisation, runtime filtering, and ISP camera settings."""
 
-    # --- Depth Initialisation (requires Apply & Reopen) ---
+    # --- Capture & Depth Initialisation (requires Apply & Reopen) ---
+    resolution: str = "HD720"  # VGA | HD720 | HD1080 | HD2K
+    fps: int = 60  # Valid per resolution: HD2K(15), HD1080(15/30), HD720(15/30/60), VGA(15/30/60/100)
     depth_mode: str = "NEURAL"  # NEURAL_LIGHT | NEURAL | NEURAL_PLUS | PERFORMANCE | QUALITY | ULTRA
     depth_precision: str = "FP16"  # FP16 | INT8 (ZED SDK 5.x)
     depth_min_m: float = 0.20
@@ -110,6 +133,12 @@ class ZedSettingsConfig:
                 setattr(self, k, val)
                 changed.add(k)
         # Clamp ranges defensively
+        if self.resolution not in ZED_RESOLUTION_FPS:
+            self.resolution = "HD720"
+        clamped_fps = clamp_zed_fps(self.resolution, int(self.fps))
+        if clamped_fps != self.fps:
+            self.fps = clamped_fps
+            changed.add("fps")
         self.depth_min_m = max(0.01, min(5.0, float(self.depth_min_m)))
         self.depth_max_m = max(max(self.depth_min_m + 0.5, 1.0), min(40.0, float(self.depth_max_m)))
         self.depth_stabilization = max(0, min(100, int(self.depth_stabilization)))
@@ -181,9 +210,36 @@ def build_zed_settings_schema(
         "sections": [
             {
                 "id": "depth_init",
-                "title": "Depth · Init",
+                "title": "Capture & Depth · Init",
                 "requires_reopen": True,
                 "controls": [
+                    {
+                        "key": "resolution",
+                        "label": "Resolution",
+                        "type": "segmented",
+                        "options": [
+                            {"value": "VGA", "label": "VGA"},
+                            {"value": "HD720", "label": "720p"},
+                            {"value": "HD1080", "label": "1080p"},
+                            {"value": "HD2K", "label": "2K"},
+                        ],
+                    },
+                    {
+                        "key": "fps",
+                        "label": "Frame Rate",
+                        "type": "segmented",
+                        "value_type": "int",
+                        "options": [
+                            {"value": 15, "label": "15"},
+                            {"value": 30, "label": "30"},
+                            {"value": 60, "label": "60"},
+                            {"value": 100, "label": "100"},
+                        ],
+                        "allowed_by": {
+                            "key": "resolution",
+                            "map": {k: list(v) for k, v in ZED_RESOLUTION_FPS.items()},
+                        },
+                    },
                     {
                         "key": "depth_mode",
                         "label": "Depth Model",

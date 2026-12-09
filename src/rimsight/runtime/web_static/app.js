@@ -434,9 +434,20 @@
         opt.textContent = cam.label;
         sel.appendChild(opt);
       }
-      const zedOpt = $("cfg-backend")?.querySelector('option[value="zed"]');
-      if (zedOpt) {
-        zedOpt.textContent = data.zed_available ? "ZED 2i (RGB-D)" : "ZED 2i (pyzed not installed)";
+      const backendSel = $("cfg-backend");
+      if (backendSel) {
+        const curBackend = backendSel.value;
+        const showZed = Boolean(data.zed_available) || curBackend === "zed";
+        let zedOpt = backendSel.querySelector('option[value="zed"]');
+        if (showZed && !zedOpt) {
+          zedOpt = document.createElement("option");
+          zedOpt.value = "zed";
+          zedOpt.textContent = "ZED 2i (Stereo Depth)";
+          const replayOpt = backendSel.querySelector('option[value="replay"]');
+          backendSel.insertBefore(zedOpt, replayOpt || null);
+        } else if (!showZed && zedOpt) {
+          zedOpt.remove();
+        }
       }
       const curSrc = $("cfg-source-text")?.value?.trim();
       if (curSrc && [...sel.options].some((o) => o.value === curSrc)) {
@@ -452,7 +463,15 @@
       const [cfgRes, stRes] = await Promise.all([api("/api/config"), api("/api/status")]);
       const c = cfgRes.config;
 
-      $("cfg-backend").value = c.camera.backend;
+      const backendSel = $("cfg-backend");
+      if (c.camera.backend === "zed" && !backendSel.querySelector('option[value="zed"]')) {
+        const zedOpt = document.createElement("option");
+        zedOpt.value = "zed";
+        zedOpt.textContent = "ZED 2i (Stereo Depth)";
+        const replayOpt = backendSel.querySelector('option[value="replay"]');
+        backendSel.insertBefore(zedOpt, replayOpt || null);
+      }
+      backendSel.value = c.camera.backend;
       $("cfg-source-text").value = c.camera.source;
       const camSel = $("cfg-camera-select");
       if (camSel && [...camSel.options].some((o) => o.value === String(c.camera.source))) {
@@ -606,6 +625,7 @@
     root.innerHTML = "";
     const vals = { ...(schema.values || {}) };
 
+    const allowedUpdaters = [];
     const updateDisabledStates = () => {
       root.querySelectorAll("[data-disabled-key]").forEach((el) => {
         const depKey = el.dataset.disabledKey;
@@ -613,6 +633,7 @@
         const isDis = Boolean(vals[depKey]) === depEq;
         el.classList.toggle("disabled", isDis);
       });
+      allowedUpdaters.forEach((fn) => fn());
     };
 
     schema.sections.forEach((sec, secIdx) => {
@@ -673,20 +694,53 @@
           const seg = document.createElement("div");
           seg.className = "cam-seg";
           seg.style.gridTemplateColumns = `repeat(${ctrl.options.length}, 1fr)`;
+          const parseVal = (raw) => (ctrl.value_type === "int" ? parseInt(raw, 10) : String(raw));
+          const btnEntries = [];
           for (const opt of ctrl.options) {
             const b = document.createElement("button");
             b.type = "button";
-            b.className = "cam-seg-btn" + (String(curVal).toUpperCase() === opt.value ? " active" : "");
+            const optVal = parseVal(opt.value);
+            b.className = "cam-seg-btn" + (String(curVal).toUpperCase() === String(optVal).toUpperCase() ? " active" : "");
             b.textContent = opt.label;
             b.addEventListener("click", () => {
+              if (b.disabled) return;
               seg.querySelectorAll(".cam-seg-btn").forEach((x) => x.classList.remove("active"));
               b.classList.add("active");
-              vals[ctrl.key] = opt.value;
-              if (sec.requires_reopen) markInitDirty(ctrl.key, opt.value);
-              else queueLiveCameraPatch(ctrl.key, opt.value);
+              vals[ctrl.key] = optVal;
+              if (sec.requires_reopen) markInitDirty(ctrl.key, optVal);
+              else queueLiveCameraPatch(ctrl.key, optVal);
+              updateDisabledStates();
             });
+            btnEntries.push({ btn: b, val: optVal });
             seg.appendChild(b);
           }
+
+          if (ctrl.allowed_by) {
+            const depKey = ctrl.allowed_by.key;
+            const depMap = ctrl.allowed_by.map || {};
+            allowedUpdaters.push(() => {
+              const allowed = depMap[String(vals[depKey]).toUpperCase()] || depMap[vals[depKey]];
+              if (!Array.isArray(allowed) || !allowed.length) return;
+              const allowedSet = new Set(allowed.map((x) => String(x)));
+              let curAllowed = allowedSet.has(String(vals[ctrl.key]));
+              if (!curAllowed) {
+                const numericAllowed = allowed.map(Number).filter(Number.isFinite);
+                const curNum = Number(vals[ctrl.key]);
+                const le = numericAllowed.filter((v) => v <= curNum);
+                const snapped = le.length ? Math.max(...le) : allowed[0];
+                vals[ctrl.key] = parseVal(snapped);
+                if (sec.requires_reopen && Object.keys(camPendingInit).length) {
+                  camPendingInit[ctrl.key] = vals[ctrl.key];
+                }
+              }
+              for (const entry of btnEntries) {
+                const ok = allowedSet.has(String(entry.val));
+                entry.btn.disabled = !ok;
+                entry.btn.classList.toggle("active", String(vals[ctrl.key]) === String(entry.val));
+              }
+            });
+          }
+
           wrap.appendChild(seg);
           secEl.appendChild(wrap);
         } else if (ctrl.type === "slider") {

@@ -113,14 +113,12 @@ def _list_macos_cameras_pyobjc() -> list[CameraInfo] | None:
         muxed_devs = list(
             AVFoundation.AVCaptureDevice.devicesWithMediaType_(AVFoundation.AVMediaTypeMuxed) or []
         )
-        seen_uids: set[str] = set()
-        devices = []
-        for dev in video_devs + muxed_devs:
-            uid = str(dev.uniqueID() or "")
-            if uid and uid in seen_uids:
-                continue
-            seen_uids.add(uid)
-            devices.append(dev)
+        devices = video_devs + muxed_devs
+        # CRITICAL: Match OpenCV cap_avfoundation_mac.mm exact device ordering!
+        # OpenCV sorts (AVMediaTypeVideo + AVMediaTypeMuxed) by `uniqueID` ascending
+        # before indexing `devices[cameraNum]`. Without this sort, FaceTime and iPhone
+        # Continuity Camera indices are often swapped.
+        devices.sort(key=lambda d: str(d.uniqueID() or ""))
 
         out: list[CameraInfo] = []
         for idx, dev in enumerate(devices):
@@ -218,8 +216,7 @@ def _list_macos_cameras_ctypes() -> list[CameraInfo] | None:
             raw = msg_cstr(ns_obj, sel_utf8)
             return raw.decode("utf-8", errors="replace") if raw else ""
 
-        seen_uids: set[str] = set()
-        raw_devs: list[int] = []
+        raw_devs: list[tuple[str, int]] = []
         for fourcc in (b"vide", b"muxx"):
             media_type = msg_ptr_str(ns_string_cls, sel_str_utf8, fourcc)
             arr = msg_ptr_ptr(av_dev_cls, sel_devs, media_type)
@@ -231,16 +228,15 @@ def _list_macos_cameras_ctypes() -> list[CameraInfo] | None:
                 if not dev:
                     continue
                 uid = to_py_str(msg_ptr(dev, sel_unique_id))
-                if uid and uid in seen_uids:
-                    continue
-                seen_uids.add(uid)
-                raw_devs.append(dev)
+                raw_devs.append((uid, dev))
+
+        # Match OpenCV cap_avfoundation_mac.mm sorting by uniqueID ascending
+        raw_devs.sort(key=lambda item: item[0])
 
         out: list[CameraInfo] = []
-        for idx, dev in enumerate(raw_devs):
+        for idx, (unique_id, dev) in enumerate(raw_devs):
             name = to_py_str(msg_ptr(dev, sel_loc_name)) or f"Camera {idx}"
             model_id = to_py_str(msg_ptr(dev, sel_model_id))
-            unique_id = to_py_str(msg_ptr(dev, sel_unique_id))
             dev_type = (
                 to_py_str(msg_ptr(dev, sel_dev_type))
                 if msg_bool_sel(dev, sel_responds, sel_dev_type)

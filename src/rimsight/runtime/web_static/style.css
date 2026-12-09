@@ -561,7 +561,8 @@ html, body {
   white-space: nowrap;
 }
 
-.cam-seg-btn:hover { color: var(--text); }
+.cam-seg-btn:hover:not(:disabled) { color: var(--text); }
+.cam-seg-btn:disabled { opacity: 0.32; cursor: not-allowed; }
 .cam-seg-btn.active {
   background: var(--surface);
   color: var(--accent);
