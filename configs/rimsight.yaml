@@ -48,7 +48,7 @@ detection:
   hoop_conf: 0.45
   hoop_min_kpt_conf: 0.40
   ball_conf: 0.35
-  hoop_stride: 1              # 每 N 帧运行一次篮筐检测（1=全帧率；在 Orin 上设为 2 可实现 30Hz 篮筐 + 60Hz 篮球稳定满帧）
+  hoop_stride: 2              # 每 N 帧运行一次篮筐检测（1=全帧率；在 Orin 上设为 2 可实现 30Hz 篮筐 + 60Hz 篮球稳定满帧）
 
 tracking:
   hoop_smooth_enabled: true

@@ -62,6 +62,7 @@ pyzed = [
 ]
 
 [project.scripts]
+rimsight-annotate = "rimsight.training.annotator:main"
 rimsight-ctl = "rimsight.cli.ctl:main"
 rimsight-export = "rimsight.training.export_trt:main"
 rimsight-listen = "rimsight.cli.listen:main"
