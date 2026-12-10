@@ -251,6 +251,24 @@ class TensorRTRunner:
         self._lib.trt_get_output_shape.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int]
         self._lib.trt_get_output_shape.restype = ctypes.c_int
 
+        self._lib.trt_infer_submit.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+        ]
+        self._lib.trt_infer_submit.restype = ctypes.c_int
+
+        self._lib.trt_infer_wait.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+        ]
+        self._lib.trt_infer_wait.restype = ctypes.c_int
+
         self._lib.trt_infer.argtypes = [
             ctypes.c_void_p,
             ctypes.POINTER(ctypes.c_float),
@@ -271,27 +289,44 @@ class TensorRTRunner:
             return (int(self.input_shape[2]), int(self.input_shape[3]))
         return (640, 640)
 
-    def infer(self, input_tensor: np.ndarray) -> np.ndarray:
-        """Run synchronous GPU inference on a contiguous float32 NCHW tensor; returns a copy of output."""
+    def submit(self, input_tensor: np.ndarray) -> None:
+        """Asynchronously submit H2D + TensorRT enqueue + D2H on this runner's CUDA stream."""
         if self._handle is None:
             raise RuntimeError("TensorRTRunner has been closed")
         inp = np.ascontiguousarray(input_tensor, dtype=np.float32)
         if inp.size != self._input_elems:
             raise ValueError(f"Expected input size {self._input_elems} ({self.input_shape}), got {inp.shape}")
-
         err_buf = ctypes.create_string_buffer(512)
-        rc = self._lib.trt_infer(
+        rc = self._lib.trt_infer_submit(
             self._handle,
             inp.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             self._input_elems,
+            err_buf,
+            len(err_buf),
+        )
+        if rc != 0:
+            raise RuntimeError(f"trt_infer_submit failed (rc={rc}): {err_buf.value.decode('utf-8', 'replace')}")
+
+    def wait(self, *, copy: bool = False) -> np.ndarray:
+        """Synchronize this runner's CUDA stream and return the float32 output array."""
+        if self._handle is None:
+            raise RuntimeError("TensorRTRunner has been closed")
+        err_buf = ctypes.create_string_buffer(512)
+        rc = self._lib.trt_infer_wait(
+            self._handle,
             self._output_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             self._output_elems,
             err_buf,
             len(err_buf),
         )
         if rc != 0:
-            raise RuntimeError(f"trt_infer failed (rc={rc}): {err_buf.value.decode('utf-8', 'replace')}")
-        return self._output_buf.copy()
+            raise RuntimeError(f"trt_infer_wait failed (rc={rc}): {err_buf.value.decode('utf-8', 'replace')}")
+        return self._output_buf.copy() if copy else self._output_buf
+
+    def infer(self, input_tensor: np.ndarray) -> np.ndarray:
+        """Run synchronous GPU inference on a contiguous float32 NCHW tensor; returns a copy of output."""
+        self.submit(input_tensor)
+        return self.wait(copy=True)
 
     def close(self) -> None:
         if self._handle is not None:

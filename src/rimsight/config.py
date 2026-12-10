@@ -89,6 +89,7 @@ class DetectionConfig:
     hoop_conf: float = 0.45
     hoop_min_kpt_conf: float = 0.40
     ball_conf: float = 0.35
+    hoop_stride: int = 1  # Run hoop detector every N frames (1=every frame, 2=30Hz hoop + 60Hz ball)
 
 
 @dataclass

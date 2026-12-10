@@ -40,9 +40,12 @@ def letterbox_bgr(
     right = int(round(dw + 0.1))
     padded = cv2.copyMakeBorder(resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=color)
 
-    # BGR -> RGB, HWC -> CHW, float32 [0, 1]
-    rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
-    blob = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None, ...], dtype=np.float32) * (1.0 / 255.0)
+    # Single fused C++/NEON pass: BGR->RGB, HWC->CHW, uint8->float32, /255.0 (3-4x faster on Jetson ARM)
+    blob = cv2.dnn.blobFromImage(
+        padded, scalefactor=1.0 / 255.0, swapRB=True, crop=False
+    )
+    if not blob.flags["C_CONTIGUOUS"]:
+        blob = np.ascontiguousarray(blob, dtype=np.float32)
     return blob, r, (left, top)
 
 
@@ -142,20 +145,24 @@ def decode_yolo_detect(
         order = np.argsort(scores)[::-1][:max_det]
         return boxes[order], scores[order]
 
-    # Standard layout: (4 + nc, N) -> transpose to (N, 4 + nc)
+    # Standard layout: (4 + nc, N) — filter contiguous score rows BEFORE transposing (fast on ARM)
     if out.ndim == 2 and out.shape[0] < out.shape[1]:
-        preds = out.T
+        cls_rows = out[4:, :]
+        scores = cls_rows.max(axis=0) if cls_rows.shape[0] > 1 else cls_rows[0]
+        idx = np.flatnonzero(scores >= conf_thres)
+        if idx.size == 0:
+            return np.zeros((0, 4), dtype=np.float64), np.zeros((0,), dtype=np.float64)
+        p = out[:, idx].T
+        s = scores[idx]
     else:
-        preds = out
+        cls_scores = out[:, 4:]
+        scores = cls_scores.max(axis=1) if cls_scores.shape[1] > 1 else cls_scores[:, 0]
+        mask = scores >= conf_thres
+        if not np.any(mask):
+            return np.zeros((0, 4), dtype=np.float64), np.zeros((0,), dtype=np.float64)
+        p = out[mask]
+        s = scores[mask]
 
-    cls_scores = preds[:, 4:]
-    scores = cls_scores.max(axis=1) if cls_scores.shape[1] > 1 else cls_scores[:, 0]
-    mask = scores >= conf_thres
-    if not np.any(mask):
-        return np.zeros((0, 4), dtype=np.float64), np.zeros((0,), dtype=np.float64)
-
-    p = preds[mask]
-    s = scores[mask]
     cx, cy, bw, bh = p[:, 0], p[:, 1], p[:, 2], p[:, 3]
     boxes_xyxy = np.stack([cx - 0.5 * bw, cy - 0.5 * bh, cx + 0.5 * bw, cy + 0.5 * bh], axis=1)
 
@@ -206,24 +213,32 @@ def decode_yolo_pose(
         kpts_conf = kpts_raw[..., 2].astype(np.float64)
         return boxes, scores, kpts_xy, kpts_conf
 
-    # Standard layout: (4 + 1 + 3*K, N) -> transpose to (N, 5 + 3*K)
+    # Standard layout: (4 + 1 + 3*K, N) — filter contiguous score row BEFORE transposing
     if out.ndim == 2 and out.shape[0] < out.shape[1]:
-        preds = out.T
+        scores = out[4, :]
+        idx = np.flatnonzero(scores >= conf_thres)
+        if idx.size == 0:
+            return (
+                np.zeros((0, 4), dtype=np.float64),
+                np.zeros((0,), dtype=np.float64),
+                np.zeros((0, num_kpts, 2), dtype=np.float64),
+                np.zeros((0, num_kpts), dtype=np.float64),
+            )
+        p = out[:, idx].T
+        s = scores[idx]
     else:
-        preds = out
+        scores = out[:, 4]
+        mask = scores >= conf_thres
+        if not np.any(mask):
+            return (
+                np.zeros((0, 4), dtype=np.float64),
+                np.zeros((0,), dtype=np.float64),
+                np.zeros((0, num_kpts, 2), dtype=np.float64),
+                np.zeros((0, num_kpts), dtype=np.float64),
+            )
+        p = out[mask]
+        s = scores[mask]
 
-    scores = preds[:, 4]
-    mask = scores >= conf_thres
-    if not np.any(mask):
-        return (
-            np.zeros((0, 4), dtype=np.float64),
-            np.zeros((0,), dtype=np.float64),
-            np.zeros((0, num_kpts, 2), dtype=np.float64),
-            np.zeros((0, num_kpts), dtype=np.float64),
-        )
-
-    p = preds[mask]
-    s = scores[mask]
     cx, cy, bw, bh = p[:, 0], p[:, 1], p[:, 2], p[:, 3]
     boxes_xyxy = np.stack([cx - 0.5 * bw, cy - 0.5 * bh, cx + 0.5 * bw, cy + 0.5 * bh], axis=1)
 

@@ -267,11 +267,18 @@ class Scene3DPipeline:
             )
         )
 
+        self._frame_counter: int = 0
+        self._last_hoops_2d: list[HoopDetection] = []
+        self._last_rigid_bodies: list[RigidBody3D] = []
+
     def reset_trackers(self) -> None:
         self.hoop_tracker.reset()
         self.ball_tracker.reset()
         self.rb_tracker.reset()
         self.ball_3d_tracker.reset()
+        self._frame_counter = 0
+        self._last_hoops_2d = []
+        self._last_rigid_bodies = []
 
     def sync_from_config(self) -> None:
         """Apply live configuration edits (from CLI hotkeys or Web UI) without restarting."""
@@ -305,46 +312,105 @@ class Scene3DPipeline:
         frame = rgbd.color_bgr
         eff_offset = self.cfg.physical.effective_hoop_offset_ratio
 
-        # Share single letterbox preprocessing when both detectors run native TensorRT with identical input shape
-        shared_trt_blob: tuple[np.ndarray, float, tuple[int, int]] | None = None
-        if (
-            self.cfg.detection.mode == "both"
-            and self.hoop_detector is not None
-            and self.ball_detector is not None
+        self._frame_counter += 1
+        hoop_stride = max(1, int(getattr(self.cfg.detection, "hoop_stride", 1)))
+        run_hoop = (
+            self.hoop_detector is not None
+            and self.cfg.detection.mode in ("both", "hoop")
+            and ((self._frame_counter - 1) % hoop_stride == 0 or not self._last_hoops_2d)
+        )
+        run_ball = self.ball_detector is not None and self.cfg.detection.mode in ("both", "ball")
+
+        hoops_2d: list[HoopDetection] = []
+        balls_2d: list[BallDetection] = []
+
+        # Fast path: both models run native TensorRT with identical input shape ->
+        # fused single letterbox + concurrent dual-stream GPU execution!
+        can_dual_trt = (
+            run_hoop
+            and run_ball
             and getattr(self.hoop_detector, "_trt_runner", None) is not None
             and getattr(self.ball_detector, "_trt_runner", None) is not None
             and self.hoop_detector._trt_runner.input_hw == self.ball_detector._trt_runner.input_hw
-        ):
-            from .inference.yolo_post import letterbox_bgr
+        )
+        if can_dual_trt:
+            from .inference.yolo_post import decode_yolo_detect, decode_yolo_pose, letterbox_bgr
 
-            shared_trt_blob = letterbox_bgr(frame, new_shape=self.hoop_detector._trt_runner.input_hw)
+            hoop_runner = self.hoop_detector._trt_runner  # type: ignore[union-attr]
+            ball_runner = self.ball_detector._trt_runner  # type: ignore[union-attr]
+            blob, ratio, pad = letterbox_bgr(frame, new_shape=hoop_runner.input_hw)
+            # Launch BOTH engines concurrently on their independent CUDA streams
+            ball_runner.submit(blob)
+            hoop_runner.submit(blob)
 
-        # 1. 2D detection + 2D tracking
-        hoops_2d: list[HoopDetection] = []
-        if self.hoop_detector is not None and self.cfg.detection.mode in ("both", "hoop"):
-            raw_hoops = self.hoop_detector.detect(
-                frame,
-                conf=self.cfg.detection.hoop_conf,
-                offset_ratio=eff_offset,
-                precomputed=shared_trt_blob,
+            # Wait for fast ball model first (~4.7ms) & decode on CPU while hoop finishes on GPU (~8.1ms)
+            raw_b = ball_runner.wait(copy=False)
+            b_boxes, b_confs = decode_yolo_detect(
+                raw_b,
+                conf_thres=float(self.cfg.detection.ball_conf),
+                orig_shape=frame.shape[:2],
+                ratio=ratio,
+                pad=pad,
+            )
+            raw_balls = self.ball_detector._parse_arrays(  # type: ignore[union-attr]
+                b_boxes,
+                b_confs,
+                frame.shape[:2],
+                min_radius_px=self.ball_detector.min_radius_px,  # type: ignore[union-attr]
+                max_aspect_ratio=self.ball_detector.max_aspect_ratio,  # type: ignore[union-attr]
+                occlusion_completion=self.cfg.solver.occlusion_completion,
+            )
+            balls_2d = self.ball_tracker.update(raw_balls, frame_shape=frame.shape[:2], timestamp=t)
+
+            raw_h = hoop_runner.wait(copy=False)
+            h_boxes, h_confs, h_kpts_xy, h_kpts_conf = decode_yolo_pose(
+                raw_h,
+                conf_thres=float(self.cfg.detection.hoop_conf),
+                orig_shape=frame.shape[:2],
+                ratio=ratio,
+                pad=pad,
+                num_kpts=5,
+            )
+            raw_hoops = self.hoop_detector._parse_arrays(  # type: ignore[union-attr]
+                h_boxes,
+                h_confs,
+                h_kpts_xy,
+                h_kpts_conf,
+                eff_offset,
+                min_kpt_conf=self.hoop_detector.min_kpt_conf,  # type: ignore[union-attr]
+                validate_geometry=self.hoop_detector.validate_geometry,  # type: ignore[union-attr]
             )
             hoops_2d = (
                 self.hoop_tracker.update(raw_hoops, offset_ratio=eff_offset, timestamp=t)
                 if self.cfg.tracking.hoop_smooth_enabled
                 else raw_hoops
             )
+            self._last_hoops_2d = hoops_2d
+        else:
+            if run_hoop:
+                raw_hoops = self.hoop_detector.detect(  # type: ignore[union-attr]
+                    frame,
+                    conf=self.cfg.detection.hoop_conf,
+                    offset_ratio=eff_offset,
+                )
+                hoops_2d = (
+                    self.hoop_tracker.update(raw_hoops, offset_ratio=eff_offset, timestamp=t)
+                    if self.cfg.tracking.hoop_smooth_enabled
+                    else raw_hoops
+                )
+                self._last_hoops_2d = hoops_2d
+            elif self.cfg.detection.mode in ("both", "hoop"):
+                hoops_2d = self._last_hoops_2d
 
-        balls_2d: list[BallDetection] = []
-        if self.ball_detector is not None and self.cfg.detection.mode in ("both", "ball"):
-            raw_balls = self.ball_detector.detect(
-                frame,
-                conf=self.cfg.detection.ball_conf,
-                occlusion_completion=self.cfg.solver.occlusion_completion,
-                precomputed=shared_trt_blob,
-            )
-            balls_2d = self.ball_tracker.update(
-                raw_balls, frame_shape=frame.shape[:2], timestamp=t
-            )
+            if run_ball:
+                raw_balls = self.ball_detector.detect(  # type: ignore[union-attr]
+                    frame,
+                    conf=self.cfg.detection.ball_conf,
+                    occlusion_completion=self.cfg.solver.occlusion_completion,
+                )
+                balls_2d = self.ball_tracker.update(
+                    raw_balls, frame_shape=frame.shape[:2], timestamp=t
+                )
 
         # 2. 3D solving (Depth / PnP / Hybrid)
         rigid_bodies: list[RigidBody3D] = []
@@ -352,18 +418,22 @@ class Scene3DPipeline:
         depth_for_solver = rgbd.depth_m if self.cfg.solver.depth_enabled else None
 
         if self.cfg.solver.depth_enabled or self.cfg.solver.pnp_enabled:
-            for idx, hd in enumerate(hoops_2d):
-                rb = solve_backboard_3d(
-                    hd,
-                    depth_for_solver,
-                    rgbd.intrinsics,
-                    self.cfg.physical,
-                    self.cfg.solver,
-                    body_id=idx + 1,
-                    name="basket" if idx == 0 else f"basket_{idx}",
-                )
-                if rb is not None:
-                    rigid_bodies.append(rb)
+            if run_hoop:
+                for idx, hd in enumerate(hoops_2d):
+                    rb = solve_backboard_3d(
+                        hd,
+                        depth_for_solver,
+                        rgbd.intrinsics,
+                        self.cfg.physical,
+                        self.cfg.solver,
+                        body_id=idx + 1,
+                        name="basket" if idx == 0 else f"basket_{idx}",
+                    )
+                    if rb is not None:
+                        rigid_bodies.append(rb)
+                self._last_rigid_bodies = rigid_bodies
+            elif self.cfg.detection.mode in ("both", "hoop"):
+                rigid_bodies = self._last_rigid_bodies
 
             for idx, bd in enumerate(balls_2d):
                 mk = solve_ball_3d(

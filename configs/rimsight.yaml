@@ -21,13 +21,13 @@ camera:
     dist_coeffs: [0.0, 0.0, 0.0, 0.0, 0.0]
 
 physical:
-  backboard_width_m: 1.80        # 篮板物理宽度 (m)，FIBA/NBA 标准 1.80m，实验室小篮板可实测修改
-  backboard_height_m: 1.05       # 篮板物理高度 (m)，FIBA/NBA 标准 1.05m
-  rim_height_from_bottom_m: 0.15 # 篮圈平面距离篮板底边的物理高度 (m)，FIBA 标准 0.15m；设为 null 则回退按 hoop_offset_ratio 计算
-  hoop_offset_ratio: 0.143       # 比例回退项（底边到顶边比例），用于纯 2D 或不依赖尺寸的纯深度模式
+  backboard_width_m: 1.05        # 篮板物理宽度 (m)，FIBA/NBA 标准 1.80m，实验室小篮板可实测修改
+  backboard_height_m: 0.72       # 篮板物理高度 (m)，FIBA/NBA 标准 1.05m
+  rim_height_from_bottom_m: 0.11 # 篮圈平面距离篮板底边的物理高度 (m)，FIBA 标准 0.15m；设为 null 则回退按 hoop_offset_ratio 计算
+  hoop_offset_ratio: 0.15       # 比例回退项（底边到顶边比例），用于纯 2D 或不依赖尺寸的纯深度模式
   rim_center_offset_m: 0.375     # 篮筐圆心相对篮板正面的垂直外伸距离 (m)（连接件 0.15m + 篮圈半径 0.225m）
   rim_radius_m: 0.225            # 篮圈半径 (m)，标准直径 45cm
-  ball_radius_m: 0.123           # 篮球半径 (m)，标准 7 号球直径 ~24.6cm
+  ball_radius_m: 0.12           # 篮球半径 (m)，标准 7 号球直径 ~24.6cm
 
 solver:
   mode: auto                  # auto | pnp_only | depth_only | hybrid
@@ -48,6 +48,7 @@ detection:
   hoop_conf: 0.45
   hoop_min_kpt_conf: 0.40
   ball_conf: 0.35
+  hoop_stride: 1              # 每 N 帧运行一次篮筐检测（1=全帧率；在 Orin 上设为 2 可实现 30Hz 篮筐 + 60Hz 篮球稳定满帧）
 
 tracking:
   hoop_smooth_enabled: true
