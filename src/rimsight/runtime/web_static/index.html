@@ -110,6 +110,7 @@
           </div>
           <div class="inline-checks">
             <label class="mini-check"><input type="checkbox" id="rec-video" checked /><span>MP4</span></label>
+            <label class="mini-check"><input type="checkbox" id="rec-stereo" checked /><span>Right Eye</span></label>
             <label class="mini-check"><input type="checkbox" id="rec-annotated" /><span>Annotated</span></label>
             <label class="mini-check"><input type="checkbox" id="rec-rgbd" /><span>RGB-D (.npz)</span></label>
           </div>
@@ -163,6 +164,7 @@
                 <label>3D Solver</label>
                 <select id="cfg-solver-mode" class="input">
                   <option value="auto">Auto</option>
+                  <option value="stereo_pnp">Stereo PnP (Glass-Safe)</option>
                   <option value="hybrid">Hybrid (Depth+PnP)</option>
                   <option value="depth_only">Depth Only</option>
                   <option value="pnp_only">PnP Only</option>
@@ -182,8 +184,10 @@
             </div>
 
             <div class="toggle-list">
+              <label class="toggle-item"><span>IMU Gravity Lock</span><input type="checkbox" id="sw-imu-gravity" class="switch" /></label>
+              <label class="toggle-item"><span>Stereo Epipolar Match</span><input type="checkbox" id="sw-stereo-match" class="switch" /></label>
               <label class="toggle-item"><span>Depth Estimation</span><input type="checkbox" id="sw-depth" class="switch" /></label>
-              <label class="toggle-item"><span>Monocular PnP</span><input type="checkbox" id="sw-pnp" class="switch" /></label>
+              <label class="toggle-item"><span>PnP Solver</span><input type="checkbox" id="sw-pnp" class="switch" /></label>
               <label class="toggle-item"><span>Physical Size Prior</span><input type="checkbox" id="sw-size-prior" class="switch" /></label>
               <label class="toggle-item"><span>Occlusion Completion</span><input type="checkbox" id="sw-occlusion" class="switch" /></label>
               <label class="toggle-item"><span>Hoop Temporal Smooth</span><input type="checkbox" id="sw-hoop-smooth" class="switch" /></label>

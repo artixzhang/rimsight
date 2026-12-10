@@ -104,7 +104,12 @@ class ZedSource(CameraProvider):
         self._cam_lock = threading.RLock()
         self._runtime_params: Any | None = None
         self._image_mat: Any | None = None
+        self._right_mat: Any | None = None
         self._depth_mat: Any | None = None
+        self._sensors_data: Any | None = None
+        self._imu_pose: Any | None = None
+        self._depth_active: bool = True
+        self._baseline_m: float | None = None
         self._intrinsics: CameraIntrinsics | None = None
         self._is_live: bool = True
         self._label: str = "ZED 2i"
@@ -290,11 +295,16 @@ class ZedSource(CameraProvider):
             self._apply_image_settings_locked()
 
             self._image_mat = sl.Mat()
+            self._right_mat = sl.Mat()
             self._depth_mat = sl.Mat()
+            self._sensors_data = sl.SensorsData() if hasattr(sl, "SensorsData") else None
+            self._imu_pose = sl.Transform() if hasattr(sl, "Transform") else None
+            self._depth_active = (z.depth_mode or "NEURAL").strip().upper() != "NONE"
 
             info = cam.get_camera_information()
             cfg_info = info.camera_configuration
-            left_cam = cfg_info.calibration_parameters.left_cam
+            calib = cfg_info.calibration_parameters
+            left_cam = calib.left_cam
             res = cfg_info.resolution
             self._intrinsics = CameraIntrinsics(
                 fx=float(left_cam.fx),
@@ -306,6 +316,13 @@ class ZedSource(CameraProvider):
                 dist_coeffs=(0.0, 0.0, 0.0, 0.0, 0.0),
                 estimated=False,
             )
+            self._baseline_m = None
+            try:
+                b_val = float(calib.get_camera_baseline())
+                if np.isfinite(b_val) and 0.01 < b_val < 2.0:
+                    self._baseline_m = b_val
+            except Exception:
+                self._baseline_m = None
             if getattr(cfg_info, "fps", 0) > 0:
                 self._fps = float(cfg_info.fps)
             model_name = str(getattr(info, "camera_model", "ZED"))
@@ -313,6 +330,41 @@ class ZedSource(CameraProvider):
             if self._is_live and self._label == "ZED 2i":
                 self._label = f"{model_name} ({serial})" if serial else model_name
             self._frame_id = 0
+
+    def _read_gravity_opt_locked(self) -> np.ndarray | None:
+        """Read unit gravity-down vector in OpenCV optical IMAGE frame (+X right, +Y down, +Z fwd)."""
+        if not self.zed_cfg.imu_enabled or self._cam is None or self._sl is None or self._sensors_data is None:
+            return None
+        sl = self._sl
+        try:
+            ref = getattr(sl.TIME_REFERENCE, "IMAGE", sl.TIME_REFERENCE.CURRENT)
+            if self._cam.get_sensors_data(self._sensors_data, ref) != sl.ERROR_CODE.SUCCESS:
+                return None
+            imu = self._sensors_data.get_imu_data()
+            if hasattr(imu, "is_available") and not imu.is_available:
+                return None
+
+            # Primary: 400 Hz onboard fused IMU orientation (immune to linear motion acceleration)
+            # In COORDINATE_SYSTEM.IMAGE, world gravity down is [0, +1, 0], so g_cam = R_world_from_cam.T @ [0, 1, 0].
+            if self._imu_pose is not None and hasattr(imu, "get_pose"):
+                pose_tf = imu.get_pose(self._imu_pose)
+                rot_mat = pose_tf.get_rotation_matrix()
+                R = np.asarray(rot_mat.r, dtype=np.float64).reshape(3, 3)
+                if np.all(np.isfinite(R)):
+                    g_cam = R[1, :].copy()  # R^T @ [0, 1, 0]^T
+                    norm = float(np.linalg.norm(g_cam))
+                    if 0.8 <= norm <= 1.2:
+                        return g_cam / norm
+
+            # Fallback: calibrated linear acceleration (when stationary, proper accel points up = -g)
+            if hasattr(imu, "get_linear_acceleration"):
+                acc = np.asarray(imu.get_linear_acceleration(), dtype=np.float64).reshape(3)
+                norm = float(np.linalg.norm(acc))
+                if np.all(np.isfinite(acc)) and 6.0 <= norm <= 14.0:
+                    return -acc / norm
+        except Exception:
+            return None
+        return None
 
     def read(self) -> RGBDFrame | None:
         with self._cam_lock:
@@ -324,8 +376,6 @@ class ZedSource(CameraProvider):
                 return None
 
             self._cam.retrieve_image(self._image_mat, sl.VIEW.LEFT)
-            self._cam.retrieve_measure(self._depth_mat, sl.MEASURE.DEPTH)
-
             raw_img = np.asarray(self._image_mat.get_data())
             if raw_img.ndim == 3 and raw_img.shape[2] == 4:
                 # NEON/SIMD accelerated BGRA->BGR (3-5x faster than NumPy slice copy on Jetson ARM)
@@ -333,13 +383,34 @@ class ZedSource(CameraProvider):
             else:
                 color_bgr = np.array(raw_img, dtype=np.uint8, copy=True)
 
-            # Copy float32 depth without scanning all 921k pixels on ARM CPU;
-            # downstream depth_solver & colorize_depth_m already filter finite/range values.
-            depth_m = np.array(self._depth_mat.get_data(), dtype=np.float32, copy=True)
+            right_bgr: np.ndarray | None = None
+            if self.zed_cfg.capture_right and not self.cfg.mirror and self._right_mat is not None:
+                try:
+                    self._cam.retrieve_image(self._right_mat, sl.VIEW.RIGHT)
+                    raw_r = np.asarray(self._right_mat.get_data())
+                    if raw_r.ndim == 3 and raw_r.shape[2] == 4:
+                        right_bgr = cv2.cvtColor(raw_r, cv2.COLOR_BGRA2BGR)
+                    else:
+                        right_bgr = np.array(raw_r, dtype=np.uint8, copy=True)
+                except Exception:
+                    right_bgr = None
+
+            depth_m: np.ndarray | None = None
+            if self._depth_active and self._depth_mat is not None:
+                self._cam.retrieve_measure(self._depth_mat, sl.MEASURE.DEPTH)
+                # Copy float32 depth without scanning all 921k pixels on ARM CPU;
+                # downstream depth_solver & colorize_depth_m already filter finite/range values.
+                depth_m = np.array(self._depth_mat.get_data(), dtype=np.float32, copy=True)
+
+            gravity_opt = self._read_gravity_opt_locked()
 
             if self.cfg.mirror:
                 color_bgr = cv2.flip(color_bgr, 1)
-                depth_m = cv2.flip(depth_m, 1)
+                if depth_m is not None:
+                    depth_m = cv2.flip(depth_m, 1)
+                if gravity_opt is not None:
+                    gravity_opt = gravity_opt.copy()
+                    gravity_opt[0] = -gravity_opt[0]
 
             try:
                 ts_ns = int(self._cam.get_timestamp(sl.TIME_REFERENCE.IMAGE).get_nanoseconds())
@@ -358,18 +429,23 @@ class ZedSource(CameraProvider):
                 timestamp_ns=ts_ns,
                 color_bgr=color_bgr,
                 depth_m=depth_m,
+                right_bgr=right_bgr,
+                stereo_baseline_m=self._baseline_m if right_bgr is not None else None,
+                gravity_opt=gravity_opt,
                 intrinsics=intr,
                 metadata={
                     "backend": "zed",
                     "source": self._label,
                     "depth_mode": self.zed_cfg.depth_mode,
                     "depth_precision": self.zed_cfg.depth_precision,
+                    "has_stereo": right_bgr is not None,
+                    "has_gravity": gravity_opt is not None,
                 },
             )
 
     def close(self) -> None:
         with self._cam_lock:
-            for mat_attr in ("_image_mat", "_depth_mat"):
+            for mat_attr in ("_image_mat", "_right_mat", "_depth_mat"):
                 mat = getattr(self, mat_attr, None)
                 if mat is not None:
                     try:
@@ -378,6 +454,8 @@ class ZedSource(CameraProvider):
                     except Exception:
                         pass
                     setattr(self, mat_attr, None)
+            self._sensors_data = None
+            self._imu_pose = None
             self._runtime_params = None
             if self._cam is not None:
                 try:

@@ -52,6 +52,7 @@ def _list_recordings(output_dir: Path, limit: int = 12) -> list[dict[str, Any]]:
                 "duration_s": meta.get("duration_s", 0.0),
                 "avg_fps": meta.get("avg_fps", 0.0),
                 "has_video": (d / "video.mp4").exists(),
+                "has_stereo": (d / "right.mp4").exists(),
                 "has_rgbd": (d / "rgbd").is_dir(),
                 "started_iso": meta.get("started_iso", ""),
             }
@@ -164,6 +165,7 @@ def create_web_app(service: RimSightService) -> FastAPI:
         return service.start_recording(
             tag=b.get("tag"),
             record_video=b.get("record_video"),
+            record_stereo=b.get("record_stereo"),
             record_annotated=b.get("record_annotated"),
             record_rgbd=b.get("record_rgbd"),
             rgbd_stride=b.get("rgbd_stride"),

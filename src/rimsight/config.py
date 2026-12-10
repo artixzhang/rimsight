@@ -69,9 +69,11 @@ class PhysicalConfig:
 class SolverConfig:
     """3D estimation switches (robot Z-up camera frame: +X forward, +Y left, +Z up, meters, wxyz)."""
 
-    mode: str = "auto"  # "auto" | "pnp_only" | "depth_only" | "hybrid"
+    mode: str = "auto"  # "auto" | "stereo_pnp" | "pnp_only" | "depth_only" | "hybrid"
     depth_enabled: bool = True
     pnp_enabled: bool = True
+    use_imu_gravity: bool = True  # Constrain backboard vertical axis (+Z_b) to camera IMU gravity
+    use_stereo_matching: bool = True  # Fuse rectified right-eye epipolar matching (Stereo PnP + stereo ball)
     use_physical_size_prior: bool = True
     occlusion_completion: bool = True
     min_depth_m: float = 0.35
@@ -130,6 +132,7 @@ class RecordingConfig:
     output_dir: str = "recordings"
     auto_start: bool = False
     record_video: bool = True
+    record_stereo: bool = True  # Save rectified right.mp4 alongside video.mp4 when stereo is active
     record_annotated: bool = False
     record_rgbd: bool = False
     rgbd_stride: int = 1

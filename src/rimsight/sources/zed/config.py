@@ -45,6 +45,8 @@ ZED_INIT_FIELDS = frozenset(
 # Fields applied per-frame with zero latency (RuntimeParameters)
 ZED_RUNTIME_FIELDS = frozenset(
     {
+        "capture_right",
+        "imu_enabled",
         "confidence_threshold",
         "texture_confidence_threshold",
         "remove_saturated_areas",
@@ -77,13 +79,15 @@ class ZedSettingsConfig:
     # --- Capture & Depth Initialisation (requires Apply & Reopen) ---
     resolution: str = "HD720"  # VGA | HD720 | HD1080 | HD2K
     fps: int = 60  # Valid per resolution: HD2K(15), HD1080(15/30), HD720(15/30/60), VGA(15/30/60/100)
-    depth_mode: str = "NEURAL"  # NEURAL_LIGHT | NEURAL | NEURAL_PLUS | PERFORMANCE | QUALITY | ULTRA
+    depth_mode: str = "NEURAL"  # NONE | PERFORMANCE | NEURAL_LIGHT | NEURAL | NEURAL_PLUS
     depth_precision: str = "FP16"  # FP16 | INT8 (ZED SDK 5.x)
     depth_min_m: float = 0.20
     depth_max_m: float = 15.0
     depth_stabilization: int = 30  # 0..100 (%)
 
-    # --- Depth Runtime (live, zero reopen) ---
+    # --- Stereo & Sensors Runtime (live, zero reopen) ---
+    capture_right: bool = True  # Retrieve rectified VIEW.RIGHT for Stereo PnP & sparse stereo ball ranging
+    imu_enabled: bool = True  # Read onboard IMU gravity vector for Gravity-Constrained PnP
     confidence_threshold: int = 100  # 1..100 (higher retains more pixels; 100 = keep all)
     texture_confidence_threshold: int = 100  # 1..100
     remove_saturated_areas: bool = False  # OFF avoids black cutouts on bright/glossy areas
@@ -245,6 +249,7 @@ def build_zed_settings_schema(
                         "label": "Depth Model",
                         "type": "segmented",
                         "options": [
+                            {"value": "NONE", "label": "OFF"},
                             {"value": "PERFORMANCE", "label": "PERF"},
                             {"value": "NEURAL_LIGHT", "label": "LIGHT"},
                             {"value": "NEURAL", "label": "NEURAL"},
@@ -291,9 +296,19 @@ def build_zed_settings_schema(
             },
             {
                 "id": "depth_runtime",
-                "title": "Depth · Runtime (Live)",
+                "title": "Stereo, IMU & Depth · Runtime (Live)",
                 "requires_reopen": False,
                 "controls": [
+                    {
+                        "key": "capture_right",
+                        "label": "Capture Right Eye (Stereo PnP)",
+                        "type": "toggle",
+                    },
+                    {
+                        "key": "imu_enabled",
+                        "label": "Read Onboard IMU Gravity",
+                        "type": "toggle",
+                    },
                     {
                         "key": "confidence_threshold",
                         "label": "Confidence",

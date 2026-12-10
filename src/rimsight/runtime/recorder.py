@@ -29,8 +29,11 @@ def _sanitize_tag(tag: str | None) -> str:
 class _RecordItem:
     payload: dict[str, Any]
     color_bgr: np.ndarray | None
+    right_bgr: np.ndarray | None
     depth_m: np.ndarray | None
     intrinsics: CameraIntrinsics | None
+    stereo_baseline_m: float | None
+    gravity_opt: np.ndarray | None
 
 
 class AsyncRecorder:
@@ -47,6 +50,7 @@ class AsyncRecorder:
         self._frames_enqueued: int = 0
         self._dropped_frames: int = 0
         self._record_video: bool = True
+        self._record_stereo: bool = True
         self._record_annotated: bool = False
         self._record_rgbd: bool = False
         self._rgbd_stride: int = 1
@@ -82,6 +86,7 @@ class AsyncRecorder:
                 "dropped": int(self._dropped_frames),
                 "elapsed_s": round(elapsed, 2),
                 "record_video": bool(self._record_video),
+                "record_stereo": bool(self._record_stereo),
                 "record_rgbd": bool(self._record_rgbd),
             }
 
@@ -100,6 +105,7 @@ class AsyncRecorder:
         tag: str | None = None,
         output_dir: str | Path | None = None,
         record_video: bool | None = None,
+        record_stereo: bool | None = None,
         record_annotated: bool | None = None,
         record_rgbd: bool | None = None,
         rgbd_stride: int | None = None,
@@ -130,6 +136,7 @@ class AsyncRecorder:
             session_dir.mkdir(parents=True, exist_ok=True)
 
             self._record_video = self.cfg.record_video if record_video is None else bool(record_video)
+            self._record_stereo = self.cfg.record_stereo if record_stereo is None else bool(record_stereo)
             self._record_annotated = (
                 self.cfg.record_annotated if record_annotated is None else bool(record_annotated)
             )
@@ -158,6 +165,7 @@ class AsyncRecorder:
                 "camera": self._camera_label,
                 "target_fps": self._fps,
                 "record_video": self._record_video,
+                "record_stereo": self._record_stereo,
                 "record_annotated": self._record_annotated,
                 "record_rgbd": self._record_rgbd,
                 "rgbd_stride": self._rgbd_stride,
@@ -188,8 +196,11 @@ class AsyncRecorder:
         payload: dict[str, Any],
         *,
         color_bgr: np.ndarray | None = None,
+        right_bgr: np.ndarray | None = None,
         depth_m: np.ndarray | None = None,
         intrinsics: CameraIntrinsics | None = None,
+        stereo_baseline_m: float | None = None,
+        gravity_opt: np.ndarray | None = None,
     ) -> None:
         """Non-blocking frame submission; drops frame if disk queue saturates."""
         with self._lock:
@@ -197,14 +208,18 @@ class AsyncRecorder:
                 return
             q_ref = self._queue
             need_img = self._record_video or self._record_rgbd
+            need_right = (self._record_video and self._record_stereo) or self._record_rgbd
             need_rgbd = self._record_rgbd and (self._frames_enqueued % self._rgbd_stride == 0)
             self._frames_enqueued += 1
 
         item = _RecordItem(
             payload=dict(payload),
             color_bgr=color_bgr.copy() if (need_img and color_bgr is not None) else None,
+            right_bgr=right_bgr.copy() if (need_right and right_bgr is not None) else None,
             depth_m=depth_m.copy() if (need_rgbd and depth_m is not None) else None,
-            intrinsics=intrinsics if need_rgbd else None,
+            intrinsics=intrinsics,
+            stereo_baseline_m=stereo_baseline_m,
+            gravity_opt=np.asarray(gravity_opt, dtype=np.float64).copy() if gravity_opt is not None else None,
         )
         try:
             q_ref.put_nowait(item)
@@ -274,7 +289,9 @@ class AsyncRecorder:
     def _run_writer(self, session_dir: Path, q_ref: queue.Queue[_RecordItem | None]) -> None:
         jsonl_path = session_dir / "frames.jsonl"
         video_writer: cv2.VideoWriter | None = None
-        intr_written = False
+        right_writer: cv2.VideoWriter | None = None
+        root_intr_written = False
+        rgbd_intr_written = False
         rgbd_idx = 0
 
         try:
@@ -285,6 +302,15 @@ class AsyncRecorder:
                         break
                     fp.write(json.dumps(item.payload, separators=(",", ":"), ensure_ascii=False) + "\n")
 
+                    if not root_intr_written and item.intrinsics is not None:
+                        intr_dict = item.intrinsics.to_dict()
+                        if item.stereo_baseline_m is not None:
+                            intr_dict["stereo_baseline_m"] = round(float(item.stereo_baseline_m), 6)
+                        (session_dir / "intrinsics.json").write_text(
+                            json.dumps(intr_dict, indent=2), encoding="utf-8"
+                        )
+                        root_intr_written = True
+
                     if self._record_video and item.color_bgr is not None:
                         if video_writer is None:
                             h, w = item.color_bgr.shape[:2]
@@ -294,12 +320,24 @@ class AsyncRecorder:
                             )
                         video_writer.write(item.color_bgr)
 
-                    if self._record_rgbd and item.color_bgr is not None and item.intrinsics is not None:
-                        if not intr_written:
-                            (session_dir / "rgbd" / "intrinsics.json").write_text(
-                                json.dumps(item.intrinsics.to_dict(), indent=2), encoding="utf-8"
+                    if self._record_video and self._record_stereo and item.right_bgr is not None:
+                        if right_writer is None:
+                            rh, rw = item.right_bgr.shape[:2]
+                            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                            right_writer = cv2.VideoWriter(
+                                str(session_dir / "right.mp4"), fourcc, self._fps, (rw, rh)
                             )
-                            intr_written = True
+                        right_writer.write(item.right_bgr)
+
+                    if self._record_rgbd and item.color_bgr is not None and item.intrinsics is not None:
+                        if not rgbd_intr_written:
+                            intr_dict = item.intrinsics.to_dict()
+                            if item.stereo_baseline_m is not None:
+                                intr_dict["stereo_baseline_m"] = round(float(item.stereo_baseline_m), 6)
+                            (session_dir / "rgbd" / "intrinsics.json").write_text(
+                                json.dumps(intr_dict, indent=2), encoding="utf-8"
+                            )
+                            rgbd_intr_written = True
                         rgbd_idx += 1
                         out_npz = session_dir / "rgbd" / f"frame_{rgbd_idx:06d}.npz"
                         save_kwargs: dict[str, Any] = {
@@ -309,6 +347,12 @@ class AsyncRecorder:
                         }
                         if item.depth_m is not None:
                             save_kwargs["depth_m"] = item.depth_m
+                        if item.right_bgr is not None:
+                            save_kwargs["right_bgr"] = item.right_bgr
+                        if item.stereo_baseline_m is not None:
+                            save_kwargs["stereo_baseline_m"] = np.float64(item.stereo_baseline_m)
+                        if item.gravity_opt is not None:
+                            save_kwargs["gravity_opt"] = item.gravity_opt.astype(np.float64)
                         np.savez(out_npz, **save_kwargs)
 
                     with self._lock:
@@ -316,3 +360,5 @@ class AsyncRecorder:
         finally:
             if video_writer is not None:
                 video_writer.release()
+            if right_writer is not None:
+                right_writer.release()

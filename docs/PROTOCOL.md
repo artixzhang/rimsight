@@ -107,8 +107,9 @@
 | `seq` | `int` | 服务端发布序号（单调递增，从 `0` 开始） |
 | `frame_id` | `int` | 相机采集帧号 |
 | `timestamp` / `timestamp_ns` | `float` / `int` | Unix 时间戳（秒 / 纳秒） |
-| `has_depth` | `bool` | 当前帧是否具备深度图（ZED 2i 为 `true`，单目为 `false`） |
-| `solver_mode` | `string` | 当前生效解算方式（如 `pnp`、`depth_ransac`、`hybrid`、`hybrid_pnp_guard`、`depth_ray+kf3d`） |
+| `has_depth` / `has_stereo` / `has_gravity` | `bool` | 当前帧是否具备深度图、右目校正图像与 IMU 重力向量 |
+| `solver_mode` | `string` | 当前生效解算方式（如 `stereo_pnp_gravity`、`pnp_gravity`、`stereo_pnp`、`pnp`、`depth_ransac`、`hybrid`、`stereo_ray+kf3d`、`depth_ray+kf3d`） |
+| `sensors` | `object`（可选） | 当相机提供 IMU 或双目基线时输出：`gravity_opt[3]`（光学系单位重力向下向量）与 `stereo_baseline_m`（双目基线，单位米），随 `frames.jsonl` 逐帧落盘供离线回放 100% 复现 |
 | `recording` | `object` | 轻量录制状态：`active`、`session`（当前会话名或 `null`）、`frames`（已落盘帧数） |
 | `rigid_bodies` | `list<object>` | **6-DoF 刚体列表**（多篮筐时按置信度排序）。每项含 `id`, `name`, `valid`, `position[3]`, `orientation[4]`, `conf`, `solver_used` |
 | `markers` | `list<object>` | **3-DoF 标记点列表**（仅位置、无旋转；多球时按置信度排序）。每项含 `id`, `name`, `valid`, `position[3]`, `radius_m`, `conf`, `occluded`, `solver_used` |

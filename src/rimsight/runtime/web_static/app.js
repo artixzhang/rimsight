@@ -489,6 +489,8 @@
       $("cfg-solver-mode").value = c.solver.mode;
       $("cfg-depth-cmap").value = c.solver.depth_colormap || "gray";
 
+      $("sw-imu-gravity").checked = c.solver.use_imu_gravity !== false;
+      $("sw-stereo-match").checked = c.solver.use_stereo_matching !== false;
       $("sw-depth").checked = c.solver.depth_enabled;
       $("sw-pnp").checked = c.solver.pnp_enabled;
       $("sw-size-prior").checked = c.solver.use_physical_size_prior;
@@ -510,6 +512,7 @@
       $("val-ball-conf").textContent = Number(c.detection.ball_conf).toFixed(2);
 
       $("rec-video").checked = c.recording.record_video;
+      $("rec-stereo").checked = c.recording.record_stereo !== false;
       $("rec-annotated").checked = c.recording.record_annotated;
       $("rec-rgbd").checked = c.recording.record_rgbd;
 
@@ -563,7 +566,7 @@
       for (const r of list) {
         const div = document.createElement("div");
         div.className = "rec-item";
-        const tags = [r.has_video ? "MP4" : null, r.has_rgbd ? "RGB-D" : null, "JSONL"].filter(Boolean).join(" · ");
+        const tags = [r.has_video ? "MP4" : null, r.has_stereo ? "STEREO" : null, r.has_rgbd ? "RGB-D" : null, "JSONL+IMU"].filter(Boolean).join(" · ");
         div.innerHTML = `
           <div class="rec-item-main">
             <div class="rec-item-name" title="${r.path}">${r.session}</div>
@@ -986,6 +989,8 @@
   $("cfg-det-mode").addEventListener("change", (e) => patchConfig({ detection: { mode: e.target.value } }));
   $("cfg-solver-mode").addEventListener("change", (e) => patchConfig({ solver: { mode: e.target.value } }));
   $("cfg-depth-cmap").addEventListener("change", (e) => patchConfig({ solver: { depth_colormap: e.target.value } }));
+  $("sw-imu-gravity").addEventListener("change", (e) => patchConfig({ solver: { use_imu_gravity: e.target.checked } }));
+  $("sw-stereo-match").addEventListener("change", (e) => patchConfig({ solver: { use_stereo_matching: e.target.checked } }));
   $("sw-depth").addEventListener("change", (e) => patchConfig({ solver: { depth_enabled: e.target.checked } }));
   $("sw-pnp").addEventListener("change", (e) => patchConfig({ solver: { pnp_enabled: e.target.checked } }));
   $("sw-size-prior").addEventListener("change", (e) => patchConfig({ solver: { use_physical_size_prior: e.target.checked } }));
@@ -1051,6 +1056,7 @@
           body: JSON.stringify({
             tag: $("rec-tag").value.trim() || null,
             record_video: $("rec-video").checked,
+            record_stereo: $("rec-stereo").checked,
             record_annotated: $("rec-annotated").checked,
             record_rgbd: $("rec-rgbd").checked,
           }),

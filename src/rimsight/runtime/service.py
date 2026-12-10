@@ -199,6 +199,7 @@ class RimSightService:
         *,
         tag: str | None = None,
         record_video: bool | None = None,
+        record_stereo: bool | None = None,
         record_annotated: bool | None = None,
         record_rgbd: bool | None = None,
         rgbd_stride: int | None = None,
@@ -210,6 +211,7 @@ class RimSightService:
         return self.recorder.start(
             tag=tag,
             record_video=record_video,
+            record_stereo=record_stereo,
             record_annotated=record_annotated,
             record_rgbd=record_rgbd,
             rgbd_stride=rgbd_stride,
@@ -253,6 +255,7 @@ class RimSightService:
             return self.start_recording(
                 tag=req.get("tag"),
                 record_video=req.get("record_video"),
+                record_stereo=req.get("record_stereo"),
                 record_annotated=req.get("record_annotated"),
                 record_rgbd=req.get("record_rgbd"),
                 rgbd_stride=req.get("rgbd_stride"),
@@ -593,8 +596,11 @@ class RimSightService:
                 self.recorder.push(
                     payload,
                     color_bgr=rec_color,
+                    right_bgr=rgbd.right_bgr,
                     depth_m=rgbd.depth_m,
                     intrinsics=rgbd.intrinsics,
+                    stereo_baseline_m=rgbd.stereo_baseline_m,
+                    gravity_opt=rgbd.gravity_opt,
                 )
 
             now = time.perf_counter()

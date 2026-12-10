@@ -30,10 +30,12 @@ physical:
   ball_radius_m: 0.12           # 篮球半径 (m)，标准 7 号球直径 ~24.6cm
 
 solver:
-  mode: auto                  # auto | pnp_only | depth_only | hybrid
+  mode: auto                  # auto | stereo_pnp | pnp_only | depth_only | hybrid
   depth_enabled: true         # use depth map when CameraProvider supplies depth_m (e.g. ZED 2i)
-  pnp_enabled: true           # enable monocular PnP using physical dimensions
-  use_physical_size_prior: true  # fuse physical dimensions in depth mode & occlusion completion
+  pnp_enabled: true           # enable PnP using physical dimensions
+  use_imu_gravity: true       # constrain backboard vertical axis (+Z_b) via ZED IMU gravity (eliminates flip/yaw jitter)
+  use_stereo_matching: true   # fuse rectified right-eye epipolar matching (Stereo PnP + stereo ball ranging)
+  use_physical_size_prior: true  # fuse physical dimensions in stereo/depth mode & occlusion completion
   occlusion_completion: true
   min_depth_m: 0.35
   max_depth_m: 15.0
@@ -82,7 +84,8 @@ network:
 recording:
   output_dir: recordings      # 录制数据保存根目录
   auto_start: false           # 启动服务时是否自动开始录制
-  record_video: true          # 同步录制 MP4 视频
+  record_video: true          # 同步录制 MP4 视频（左目 video.mp4 + 逐帧 IMU/内参 frames.jsonl）
+  record_stereo: true         # 双目相机时同步录制右目校正视频 right.mp4（便于离线完整复现 Stereo PnP）
   record_annotated: false     # true 录制叠加可视化画面，false 录制纯净原始 RGB 帧
   record_rgbd: false          # 是否落盘 .npz RGB-D 原始帧（供 ReplaySource 离线重跑 3D 算法）
   rgbd_stride: 1              # 每 N 帧落盘 1 帧 RGB-D（减少磁盘 IO）

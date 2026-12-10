@@ -118,9 +118,12 @@ class RGBDFrame:
 
     frame_id: int
     timestamp_ns: int
-    color_bgr: np.ndarray  # (H, W, 3) uint8
+    color_bgr: np.ndarray  # (H, W, 3) uint8 (left eye for stereo cameras)
     intrinsics: CameraIntrinsics
     depth_m: np.ndarray | None = None  # (H, W) float32 in meters, aligned to color_bgr; NaN/<=0 = invalid
+    right_bgr: np.ndarray | None = None  # (H, W, 3) uint8 rectified right-eye stereo image (optional)
+    stereo_baseline_m: float | None = None  # Positive stereo baseline in meters (e.g. 0.12 for ZED 2i)
+    gravity_opt: np.ndarray | None = None  # (3,) float64 unit gravity-down vector in optical frame (+X right, +Y down, +Z fwd)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -130,6 +133,14 @@ class RGBDFrame:
     @property
     def has_depth(self) -> bool:
         return self.depth_m is not None
+
+    @property
+    def has_stereo(self) -> bool:
+        return self.right_bgr is not None and self.stereo_baseline_m is not None and self.stereo_baseline_m > 1e-4
+
+    @property
+    def has_gravity(self) -> bool:
+        return self.gravity_opt is not None and np.asarray(self.gravity_opt).shape == (3,)
 
 
 class CameraProvider(ABC):

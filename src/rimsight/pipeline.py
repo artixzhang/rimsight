@@ -27,6 +27,10 @@ class SceneFrame:
     has_depth: bool
     solver_mode: str
     intrinsics: CameraIntrinsics
+    has_stereo: bool = False
+    has_gravity: bool = False
+    stereo_baseline_m: float | None = None
+    gravity_opt: np.ndarray | None = None
     hoops_2d: list[HoopDetection] = field(default_factory=list)
     balls_2d: list[BallDetection] = field(default_factory=list)
     rigid_bodies: list[RigidBody3D] = field(default_factory=list)
@@ -84,6 +88,8 @@ class SceneFrame:
             "timestamp": ts,
             "timestamp_ns": int(self.timestamp_ns),
             "has_depth": bool(self.has_depth),
+            "has_stereo": bool(self.has_stereo),
+            "has_gravity": bool(self.has_gravity),
             "solver_mode": self.solver_mode,
             "rigid_bodies": [rb.to_dict() for rb in self.rigid_bodies],
             "markers": [mk.to_dict() for mk in self.markers],
@@ -92,6 +98,13 @@ class SceneFrame:
             "ball_status": "valid" if ball_mk is not None else "missing",
             "ball": ball_entry,
         }
+        sensors: dict[str, Any] = {}
+        if self.gravity_opt is not None:
+            sensors["gravity_opt"] = [round(float(v), 6) for v in self.gravity_opt[:3]]
+        if self.stereo_baseline_m is not None:
+            sensors["stereo_baseline_m"] = round(float(self.stereo_baseline_m), 6)
+        if sensors:
+            payload["sensors"] = sensors
         if recording is not None:
             payload["recording"] = recording
         return payload
@@ -270,6 +283,7 @@ class Scene3DPipeline:
         self._frame_counter: int = 0
         self._last_hoops_2d: list[HoopDetection] = []
         self._last_rigid_bodies: list[RigidBody3D] = []
+        self._stereo_est_wh: tuple[float, float] | None = None
 
     def reset_trackers(self) -> None:
         self.hoop_tracker.reset()
@@ -279,6 +293,7 @@ class Scene3DPipeline:
         self._frame_counter = 0
         self._last_hoops_2d = []
         self._last_rigid_bodies = []
+        self._stereo_est_wh = None
 
     def sync_from_config(self) -> None:
         """Apply live configuration edits (from CLI hotkeys or Web UI) without restarting."""
@@ -365,23 +380,44 @@ class Scene3DPipeline:
                 raw_balls, frame_shape=frame.shape[:2], timestamp=t
             )
 
-        # 2. 3D solving (Depth / PnP / Hybrid)
+        # 2. 3D solving (Stereo-PnP / Gravity-PnP / Depth / Hybrid)
         rigid_bodies: list[RigidBody3D] = []
         markers: list[Marker3D] = []
         depth_for_solver = rgbd.depth_m if self.cfg.solver.depth_enabled else None
+        right_for_solver = rgbd.right_bgr if self.cfg.solver.use_stereo_matching else None
+        baseline_for_solver = rgbd.stereo_baseline_m if right_for_solver is not None else None
+        gravity_for_solver = rgbd.gravity_opt if self.cfg.solver.use_imu_gravity else None
 
         if self.cfg.solver.depth_enabled or self.cfg.solver.pnp_enabled:
             if run_hoop:
                 for idx, hd in enumerate(hoops_2d):
+                    solver_meta: dict[str, object] = {}
                     rb = solve_backboard_3d(
                         hd,
                         depth_for_solver,
                         rgbd.intrinsics,
                         self.cfg.physical,
                         self.cfg.solver,
+                        left_bgr=frame,
+                        right_bgr=right_for_solver,
+                        baseline_m=baseline_for_solver,
+                        gravity_opt=gravity_for_solver,
+                        size_override_wh=self._stereo_est_wh,
+                        out_meta=solver_meta,
                         body_id=idx + 1,
                         name="basket" if idx == 0 else f"basket_{idx}",
                     )
+                    est_wh = solver_meta.get("estimated_board_wh")
+                    if idx == 0 and isinstance(est_wh, tuple) and len(est_wh) == 2:
+                        w_e, h_e = float(est_wh[0]), float(est_wh[1])
+                        if self._stereo_est_wh is None:
+                            self._stereo_est_wh = (w_e, h_e)
+                        else:
+                            alpha = 0.12
+                            self._stereo_est_wh = (
+                                (1.0 - alpha) * self._stereo_est_wh[0] + alpha * w_e,
+                                (1.0 - alpha) * self._stereo_est_wh[1] + alpha * h_e,
+                            )
                     if rb is not None:
                         rigid_bodies.append(rb)
                 self._last_rigid_bodies = rigid_bodies
@@ -395,6 +431,9 @@ class Scene3DPipeline:
                     rgbd.intrinsics,
                     self.cfg.physical,
                     self.cfg.solver,
+                    left_bgr=frame,
+                    right_bgr=right_for_solver,
+                    baseline_m=baseline_for_solver,
                     marker_id=101 + idx,
                     name="ball" if idx == 0 else f"ball_{idx}",
                 )
@@ -415,6 +454,10 @@ class Scene3DPipeline:
             timestamp_ns=rgbd.timestamp_ns,
             timestamp_s=rgbd.timestamp_s,
             has_depth=rgbd.has_depth,
+            has_stereo=rgbd.has_stereo,
+            has_gravity=rgbd.has_gravity,
+            stereo_baseline_m=rgbd.stereo_baseline_m,
+            gravity_opt=rgbd.gravity_opt,
             solver_mode=effective_mode,
             intrinsics=rgbd.intrinsics,
             hoops_2d=hoops_2d,

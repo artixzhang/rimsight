@@ -30,6 +30,7 @@ from .pnp import (
     solve_backboard_pnp,
     solve_ball_monocular,
 )
+from .stereo import solve_backboard_stereo_pnp, solve_ball_stereo
 
 
 def _quat_slerp_wxyz(q0: np.ndarray, q1: np.ndarray, t: float) -> np.ndarray:
@@ -362,22 +363,75 @@ def solve_backboard_3d(
     physical: PhysicalConfig,
     solver_cfg: SolverConfig,
     *,
+    left_bgr: np.ndarray | None = None,
+    right_bgr: np.ndarray | None = None,
+    baseline_m: float | None = None,
+    gravity_opt: np.ndarray | None = None,
+    size_override_wh: tuple[float, float] | None = None,
+    out_meta: dict[str, object] | None = None,
     body_id: int = 1,
     name: str = "basket",
 ) -> RigidBody3D | None:
-    """Unified backboard 3D solver routing across auto / depth_only / pnp_only / hybrid modes."""
+    """Unified backboard 3D solver routing across auto / stereo_pnp / pnp_only / depth_only / hybrid modes."""
     mode = (solver_cfg.mode or "auto").strip().lower()
     has_depth = depth_m is not None and solver_cfg.depth_enabled
+    has_stereo = (
+        bool(solver_cfg.use_stereo_matching)
+        and left_bgr is not None
+        and right_bgr is not None
+        and baseline_m is not None
+        and baseline_m > 1e-4
+    )
+    has_gravity = bool(solver_cfg.use_imu_gravity) and gravity_opt is not None
 
     if mode == "auto":
-        if has_depth:
+        if solver_cfg.pnp_enabled and (has_stereo or has_gravity) and (
+            solver_cfg.use_physical_size_prior or has_stereo or size_override_wh is not None
+        ):
+            # Prefer transparent-glass-safe Stereo/Gravity PnP whenever IMU or stereo right eye is present
+            mode = "stereo_pnp"
+        elif has_depth:
             mode = "hybrid" if (solver_cfg.pnp_enabled and solver_cfg.use_physical_size_prior) else "depth_only"
         elif solver_cfg.pnp_enabled:
             mode = "pnp_only"
         else:
             return None
 
+    if mode == "stereo_pnp":
+        if not solver_cfg.pnp_enabled:
+            return None
+        rb_st, est_wh = solve_backboard_stereo_pnp(
+            det,
+            intrinsics,
+            physical,
+            solver_cfg,
+            left_bgr=left_bgr,
+            right_bgr=right_bgr,
+            baseline_m=baseline_m,
+            gravity_opt=gravity_opt,
+            size_override_wh=size_override_wh,
+            body_id=body_id,
+            name=name,
+        )
+        if out_meta is not None and est_wh is not None:
+            out_meta["estimated_board_wh"] = est_wh
+        return rb_st
+
     if mode == "pnp_only":
+        if has_gravity:
+            rb_g, _ = solve_backboard_stereo_pnp(
+                det,
+                intrinsics,
+                physical,
+                solver_cfg,
+                left_bgr=None,
+                right_bgr=None,
+                baseline_m=None,
+                gravity_opt=gravity_opt,
+                body_id=body_id,
+                name=name,
+            )
+            return rb_g
         return solve_backboard_pnp(det, intrinsics, physical, solver_cfg, body_id=body_id, name=name)
 
     if mode == "depth_only":
@@ -388,12 +442,27 @@ def solve_backboard_3d(
         )
         return rb_depth
 
-    # Hybrid mode: fuse Depth RANSAC + PnP with transparent-glass see-through guard
-    rb_pnp = (
-        solve_backboard_pnp(det, intrinsics, physical, solver_cfg, body_id=body_id, name=name)
-        if solver_cfg.pnp_enabled
-        else None
-    )
+    # Hybrid mode: fuse Depth RANSAC + (Stereo/Gravity) PnP with transparent-glass see-through guard
+    rb_pnp: RigidBody3D | None = None
+    if solver_cfg.pnp_enabled:
+        if has_gravity or has_stereo:
+            rb_pnp, est_wh = solve_backboard_stereo_pnp(
+                det,
+                intrinsics,
+                physical,
+                solver_cfg,
+                left_bgr=left_bgr,
+                right_bgr=right_bgr,
+                baseline_m=baseline_m,
+                gravity_opt=gravity_opt,
+                size_override_wh=size_override_wh,
+                body_id=body_id,
+                name=name,
+            )
+            if out_meta is not None and est_wh is not None:
+                out_meta["estimated_board_wh"] = est_wh
+        else:
+            rb_pnp = solve_backboard_pnp(det, intrinsics, physical, solver_cfg, body_id=body_id, name=name)
     rb_depth, inlier_ratio = (
         solve_backboard_depth(det, depth_m, intrinsics, physical, solver_cfg, body_id=body_id, name=name)
         if depth_m is not None
@@ -540,14 +609,44 @@ def solve_ball_3d(
     physical: PhysicalConfig,
     solver_cfg: SolverConfig,
     *,
+    left_bgr: np.ndarray | None = None,
+    right_bgr: np.ndarray | None = None,
+    baseline_m: float | None = None,
     marker_id: int = 101,
     name: str = "ball",
 ) -> Marker3D | None:
-    """Unified basketball 3D solver routing across auto / depth_only / pnp_only / hybrid modes."""
+    """Unified basketball 3D solver routing across auto / stereo_pnp / depth_only / pnp_only / hybrid modes."""
     mode = (solver_cfg.mode or "auto").strip().lower()
     has_depth = depth_m is not None and solver_cfg.depth_enabled
+    has_stereo = (
+        bool(solver_cfg.use_stereo_matching)
+        and left_bgr is not None
+        and right_bgr is not None
+        and baseline_m is not None
+        and baseline_m > 1e-4
+    )
 
-    if mode == "pnp_only" or not has_depth:
+    if mode == "pnp_only":
+        if not solver_cfg.pnp_enabled:
+            return None
+        return solve_ball_monocular(det, intrinsics, physical, solver_cfg, marker_id=marker_id, name=name)
+
+    # In stereo_pnp mode (or when ZED DEPTH_MODE.NONE disables depth), prefer sparse stereo epipolar ranging
+    if mode == "stereo_pnp" or (not has_depth and has_stereo):
+        if has_stereo and left_bgr is not None and right_bgr is not None and baseline_m is not None:
+            mk_st = solve_ball_stereo(
+                det, left_bgr, right_bgr, intrinsics, baseline_m, physical, solver_cfg, marker_id=marker_id, name=name
+            )
+            if mk_st is not None:
+                return mk_st
+        if solver_cfg.pnp_enabled and solver_cfg.use_physical_size_prior:
+            mk_mono = solve_ball_monocular(det, intrinsics, physical, solver_cfg, marker_id=marker_id, name=name)
+            if mk_mono is not None and has_stereo:
+                mk_mono.solver_used = "monocular_fallback"
+            return mk_mono
+        return None
+
+    if not has_depth:
         if not solver_cfg.pnp_enabled:
             return None
         return solve_ball_monocular(det, intrinsics, physical, solver_cfg, marker_id=marker_id, name=name)
@@ -556,9 +655,15 @@ def solve_ball_3d(
     if mode == "depth_only":
         return mk_depth
 
-    # auto / hybrid: use depth primarily, fall back to monocular size if stereo depth is missing/corrupted
+    # auto / hybrid: depth primary -> sparse stereo fallback -> monocular size fallback
     if mk_depth is not None:
         return mk_depth
+    if has_stereo and left_bgr is not None and right_bgr is not None and baseline_m is not None:
+        mk_st = solve_ball_stereo(
+            det, left_bgr, right_bgr, intrinsics, baseline_m, physical, solver_cfg, marker_id=marker_id, name=name
+        )
+        if mk_st is not None:
+            return mk_st
     if solver_cfg.pnp_enabled and solver_cfg.use_physical_size_prior:
         mk_mono = solve_ball_monocular(det, intrinsics, physical, solver_cfg, marker_id=marker_id, name=name)
         if mk_mono is not None:
