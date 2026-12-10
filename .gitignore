@@ -11,9 +11,11 @@ runs/
 recordings/
 snapshots/
 
-# Base pretrained weights (auto-downloaded by ultralytics when training)
+# Base pretrained weights & device-specific compiled engines/ONNX (rebuild per target GPU)
 # Note: fine-tuned weights/hoop-yolo26s-pose.pt and weights/ball-yolo26n.pt ARE tracked.
 weights/yolo26*.pt
+weights/*.engine
+weights/*.onnx
 
 # Python & uv artifacts
 .venv/

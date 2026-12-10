@@ -40,6 +40,27 @@ uv sync --extra zed50
 
 ---
 
+## CLI 命令总览
+
+本项目通过 `pyproject.toml` 注册了 **10 个 CLI 命令**（激活 `.venv` 后可直接运行，或使用 `uv run <命令>`）：
+
+| 类别 | 命令 | 作用 | 常用示例 |
+| --- | --- | --- | --- |
+| **核心部署** | `rimsight-server` | 启动后台 3D 感知、ZMQ/UDP 广播、远程 RPC 与局域网 Web 控制台（推荐生产入口） | `rimsight-server --backend zed` |
+| **核心部署** | `rimsight-export` | 导出静态 ONNX 并编译本机原生 TensorRT FP16 `.engine` 与 C-ABI 动态库 | `rimsight-export --format trt-native --target both` |
+| **运维与观测** | `rimsight-ctl` | 通过 ZMQ `REP` 远程查询状态、启停录制、热更新配置或写回 YAML | `rimsight-ctl status` / `rimsight-ctl record-start` |
+| **运维与观测** | `rimsight-listen` | 订阅并实时打印 ZMQ `PUB` 或 UDP 广播的 3D 刚体/标记点数据流 | `rimsight-listen --endpoint tcp://127.0.0.1:5560` |
+| **本地调试** | `rimsight-live` | 启动本地 OpenCV 窗口实时预览与快捷键调参（支持列举摄像头 `--list-cameras`） | `rimsight-live --backend opencv --source auto` |
+| **本地调试** | `rimsight-predict` | 对本地图片/目录批量执行双目标检测并导出标注图与 JSON | `rimsight-predict --source path/to/imgs --mode both` |
+| **训练（篮筐）** | `rimsight-prepare-hoop` | 将篮板多边形分割数据集清洗转换为 YOLO26-Pose 5 关键点数据集 | `rimsight-prepare-hoop --src ... --dst datasets/hoop_pose` |
+| **训练（篮筐）** | `rimsight-train-hoop` | 基于 PyTorch / Ultralytics 微调篮板 YOLO26s-Pose 模型 | `rimsight-train-hoop --data datasets/hoop_pose/data.yaml` |
+| **训练（篮球）** | `rimsight-prepare-ball` | 融合、去重并构造带硬负样本的篮球检测数据集 | `rimsight-prepare-ball --src-dir datasets/basketball` |
+| **训练（篮球）** | `rimsight-train-ball` | 基于 PyTorch / Ultralytics 微调轻量篮球 YOLO26n 模型 | `rimsight-train-ball --data datasets/ball_det/data.yaml` |
+
+> 提示：所有命令均支持 `--help` 查看完整参数；在 ZED 主机使用 `uv run` 时，请带上对应的 `--extra zed`（SDK 5.5）或 `--extra zed50`（SDK 5.0 / Unitree G1），避免 `uv` 卸载已同步的 `pyzed`。
+
+---
+
 ## 后台服务与局域网 Web 控制台（推荐部署方式）
 
 ```bash
@@ -87,8 +108,12 @@ uv run rimsight-live --list-cameras
 uv run rimsight-live --backend opencv --source auto
 uv run --extra zed rimsight-live --backend zed
 
-# 导出 TensorRT FP16 引擎（Jetson Orin / NVIDIA GPU 跑满 >=50 Hz）
-uv run rimsight-export --target both --half --update-config
+# 导出并编译原生 TensorRT FP16 引擎（Unitree G1 JetPack 5.1.1 / Linux CUDA 通用，绕过 PyTorch CUDA 依赖）
+uv run --extra zed50 rimsight-export --format trt-native --target both
+
+# 编译生成 weights/hoop-yolo26s-pose.engine 与 weights/ball-yolo26n.engine 后，
+# rimsight-server 会自动优先通过原生 TensorRT C-ABI 在 Orin GPU 上以 FP16 推理（无需 PyTorch CUDA）
+uv run --extra zed50 rimsight-server --backend zed
 ```
 
 **`rimsight-live` 快捷键**：`q`/`ESC` 退出 · `b` 切换检测目标（双目标/篮筐/篮球） · `p` 切换 3D 叠加 · `d` 切换深度画中画 · `k` 切换篮球卡尔曼滤波 · `t` 切换篮板稳像 · `c` 切换摄像头 · `m` 镜像 · `s` 截图 · `Space` 暂停。
@@ -138,9 +163,13 @@ rimsight/
     ├── __init__.py                    # 顶层统一 Python API 导出
     ├── config.py                      # YAML 配置数据模型与热更新/原子写回
     ├── pipeline.py                    # 统一 Scene3DPipeline 流水线
-    ├── perception/                    # 2D 检测与跟踪（篮筐/篮球对称）
+    ├── perception/                    # 2D 检测与跟踪（篮筐/篮球对称，支持 PyTorch 与原生 TensorRT .engine）
     │   ├── hoop.py                    # 篮板检测、几何校验与 One-Euro 稳像
     │   └── ball.py                    # 篮球检测、遮挡整圆补全与高动态 2D 卡尔曼
+    ├── inference/                     # 独立解耦的原生 TensorRT 部署模块（零 PyTorch CUDA 依赖）
+    │   ├── native/trt_runner.cpp      # 兼容 TensorRT 8.x (JetPack 5) 与 10.x 的 C-ABI 封装
+    │   ├── trt_runtime.py             # 自动编译 libtrt_runner.so / trtexec / ctypes 推理器
+    │   └── yolo_post.py               # 纯 NumPy YOLO26 预处理与 Detect/Pose 解码
     ├── geometry/                      # 3D 解算与 3D 跟踪
     │   ├── pnp.py                     # robot_z_up 坐标转换、单目 PnP 与 3D 渲染
     │   ├── depth.py                   # 透明篮板 RANSAC、Hybrid 融合与篮球深度补偿
@@ -156,7 +185,7 @@ rimsight/
     │   ├── publishers.py              # ZMQ PUB / UDP 广播发布器
     │   ├── recorder.py                # 异步 JSONL + MP4 + RGB-D 录制器
     │   ├── web.py                     # FastAPI + 同步二进制 WebSocket 后端
-    │   └── web_static/                # 暗色极简 Canvas 前端 (index.html / style.css / app.js)
+    │   └── web_static/                # 浅色极简 Canvas 前端 (index.html / style.css / app.js)
     ├── training/                      # 数据准备、模型微调与 TensorRT 导出
     │   ├── prepare_hoop.py / train_hoop.py
     │   ├── prepare_ball.py / train_ball.py

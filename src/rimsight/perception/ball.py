@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from .hoop import select_device
+from .hoop import _maybe_prefer_engine, select_device
 
 DEFAULT_BALL_WEIGHT_NAME = "ball-yolo26n.pt"
 
@@ -131,7 +131,7 @@ def estimate_ball_circle(
 
 
 class BallDetector:
-    """Lightweight YOLO26 basketball detector with geometric filtering and circle completion."""
+    """Lightweight YOLO26 basketball detector (PyTorch or native TensorRT .engine) with circle completion."""
 
     def __init__(
         self,
@@ -143,14 +143,26 @@ class BallDetector:
         max_aspect_ratio: float = 2.4,
         occlusion_completion: bool = True,
     ) -> None:
-        self.weights_path = resolve_default_ball_weights(weights)
-        self.device = select_device(device)
+        resolved = resolve_default_ball_weights(weights)
+        self.weights_path = _maybe_prefer_engine(
+            resolved, explicit_weights=(weights is not None), device=device
+        )
         self.conf = float(conf)
         self.imgsz = int(imgsz)
         self.min_radius_px = float(min_radius_px)
         self.max_aspect_ratio = float(max_aspect_ratio)
         self.occlusion_completion = bool(occlusion_completion)
-        self.model = YOLO(str(self.weights_path))
+        self.model: Any = None
+        self._trt_runner: Any = None
+
+        if self.weights_path.suffix.lower() == ".engine":
+            from ..inference.trt_runtime import TensorRTRunner
+
+            self._trt_runner = TensorRTRunner(self.weights_path)
+            self.device = "tensorrt"
+        else:
+            self.device = select_device(device)
+            self.model = YOLO(str(self.weights_path))
 
     def detect(
         self,
@@ -161,6 +173,27 @@ class BallDetector:
         """Run inference on a single BGR frame and return detected basketballs."""
         use_conf = self.conf if conf is None else float(conf)
         use_occ = self.occlusion_completion if occlusion_completion is None else bool(occlusion_completion)
+
+        if self._trt_runner is not None:
+            from ..inference.yolo_post import decode_yolo_detect, letterbox_bgr
+
+            blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
+            raw_out = self._trt_runner.infer(blob)
+            boxes_xyxy, confs = decode_yolo_detect(
+                raw_out,
+                conf_thres=use_conf,
+                orig_shape=frame_bgr.shape[:2],
+                ratio=ratio,
+                pad=pad,
+            )
+            return self._parse_arrays(
+                boxes_xyxy,
+                confs,
+                frame_bgr.shape[:2],
+                min_radius_px=self.min_radius_px,
+                max_aspect_ratio=self.max_aspect_ratio,
+                occlusion_completion=use_occ,
+            )
 
         results = self.model.predict(
             source=frame_bgr,
@@ -177,8 +210,9 @@ class BallDetector:
             occlusion_completion=use_occ,
         )
 
-    @staticmethod
+    @classmethod
     def _parse_result(
+        cls,
         res: Any,
         frame_shape: tuple[int, int],
         *,
@@ -186,13 +220,30 @@ class BallDetector:
         max_aspect_ratio: float = 2.4,
         occlusion_completion: bool = True,
     ) -> list[BallDetection]:
-        dets: list[BallDetection] = []
         if res.boxes is None or len(res.boxes) == 0:
-            return dets
-
+            return []
         boxes_xyxy = res.boxes.xyxy.cpu().numpy()
         confs = res.boxes.conf.cpu().numpy()
+        return cls._parse_arrays(
+            boxes_xyxy,
+            confs,
+            frame_shape,
+            min_radius_px=min_radius_px,
+            max_aspect_ratio=max_aspect_ratio,
+            occlusion_completion=occlusion_completion,
+        )
 
+    @staticmethod
+    def _parse_arrays(
+        boxes_xyxy: np.ndarray,
+        confs: np.ndarray,
+        frame_shape: tuple[int, int],
+        *,
+        min_radius_px: float = 4.0,
+        max_aspect_ratio: float = 2.4,
+        occlusion_completion: bool = True,
+    ) -> list[BallDetection]:
+        dets: list[BallDetection] = []
         for i in range(len(boxes_xyxy)):
             box = boxes_xyxy[i].astype(np.float64)
             bw = max(float(box[2] - box[0]), 1.0)

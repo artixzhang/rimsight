@@ -43,7 +43,7 @@ detection:
   mode: both                  # both | hoop | ball
   hoop_weights: null
   ball_weights: null
-  device: auto                # auto (CUDA -> MPS -> CPU) | "0" | "mps" | "cpu"
+  device: auto                # auto (native TensorRT if .engine exists -> CUDA -> MPS -> CPU) | "tensorrt" | "0" | "mps" | "cpu"
   imgsz: 640
   hoop_conf: 0.45
   hoop_min_kpt_conf: 0.40

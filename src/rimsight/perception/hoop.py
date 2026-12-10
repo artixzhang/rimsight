@@ -21,6 +21,8 @@ DEFAULT_WEIGHT_NAME = DEFAULT_HOOP_WEIGHT_NAME
 
 def select_device(requested: str = "auto") -> str:
     """Automatically pick the best inference/training device: CUDA -> Apple MPS -> CPU."""
+    if requested and requested.lower() in ("tensorrt", "trt"):
+        return "tensorrt"
     if requested and requested.lower() != "auto":
         return requested
     if torch.cuda.is_available():
@@ -32,6 +34,8 @@ def select_device(requested: str = "auto") -> str:
 
 def describe_device(device: str) -> str:
     """Human-readable device description for logging / HUD display."""
+    if device in ("tensorrt", "trt"):
+        return "tensorrt (native FP16)"
     if device == "mps":
         return "mps (Apple Silicon)"
     if device == "cpu":
@@ -43,6 +47,27 @@ def describe_device(device: str) -> str:
         except Exception:
             return f"cuda:{device}"
     return device
+
+
+def _maybe_prefer_engine(pt_path: Path, *, explicit_weights: bool, device: str) -> Path:
+    """Use sibling .engine automatically when TensorRT is requested or available with compiled engines."""
+    if pt_path.suffix.lower() == ".engine":
+        return pt_path
+    req = (device or "auto").strip().lower()
+    engine_cand = pt_path.with_suffix(".engine")
+    if req in ("tensorrt", "trt"):
+        if engine_cand.exists():
+            return engine_cand
+        raise FileNotFoundError(
+            f"TensorRT requested (--device {device}) but compiled engine not found: {engine_cand}\n"
+            "Build it on this device with: rimsight-export --from-onnx --target both"
+        )
+    if req == "auto" and not explicit_weights and engine_cand.exists():
+        from ..inference.trt_runtime import is_native_trt_available
+
+        if is_native_trt_available():
+            return engine_cand
+    return pt_path
 
 
 def resolve_default_weights(weights: str | Path | None = None) -> Path:
@@ -241,7 +266,7 @@ class HoopDetection:
 
 
 class HoopDetector:
-    """High-level wrapper around YOLO26-Pose for real-time backboard & hoop target detection."""
+    """High-level wrapper around YOLO26-Pose (PyTorch or native TensorRT .engine) for backboard & hoop detection."""
 
     def __init__(
         self,
@@ -253,14 +278,26 @@ class HoopDetector:
         min_kpt_conf: float = 0.40,
         validate_geometry: bool = True,
     ) -> None:
-        self.weights_path = resolve_default_weights(weights)
-        self.device = select_device(device)
+        resolved = resolve_default_weights(weights)
+        self.weights_path = _maybe_prefer_engine(
+            resolved, explicit_weights=(weights is not None), device=device
+        )
         self.conf = conf
         self.imgsz = imgsz
         self.offset_ratio = offset_ratio
         self.min_kpt_conf = min_kpt_conf
         self.validate_geometry = validate_geometry
-        self.model = YOLO(str(self.weights_path))
+        self.model: Any = None
+        self._trt_runner: Any = None
+
+        if self.weights_path.suffix.lower() == ".engine":
+            from ..inference.trt_runtime import TensorRTRunner
+
+            self._trt_runner = TensorRTRunner(self.weights_path)
+            self.device = "tensorrt"
+        else:
+            self.device = select_device(device)
+            self.model = YOLO(str(self.weights_path))
 
     def detect(
         self,
@@ -273,6 +310,29 @@ class HoopDetector:
         use_conf = self.conf if conf is None else conf
         use_offset = self.offset_ratio if offset_ratio is None else offset_ratio
         use_validate = self.validate_geometry if validate_geometry is None else validate_geometry
+
+        if self._trt_runner is not None:
+            from ..inference.yolo_post import decode_yolo_pose, letterbox_bgr
+
+            blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
+            raw_out = self._trt_runner.infer(blob)
+            boxes_xyxy, confs, kpts_xy, kpts_conf = decode_yolo_pose(
+                raw_out,
+                conf_thres=float(use_conf),
+                orig_shape=frame_bgr.shape[:2],
+                ratio=ratio,
+                pad=pad,
+                num_kpts=5,
+            )
+            return self._parse_arrays(
+                boxes_xyxy,
+                confs,
+                kpts_xy,
+                kpts_conf,
+                use_offset,
+                min_kpt_conf=self.min_kpt_conf,
+                validate_geometry=use_validate,
+            )
 
         results = self.model.predict(
             source=frame_bgr,
@@ -288,23 +348,43 @@ class HoopDetector:
             validate_geometry=use_validate,
         )
 
-    @staticmethod
+    @classmethod
     def _parse_result(
+        cls,
         res: Any,
         offset_ratio: float,
         *,
         min_kpt_conf: float = 0.35,
         validate_geometry: bool = True,
     ) -> list[HoopDetection]:
-        dets: list[HoopDetection] = []
         if res.boxes is None or res.keypoints is None or len(res.boxes) == 0:
-            return dets
-
+            return []
         boxes_xyxy = res.boxes.xyxy.cpu().numpy()
         confs = res.boxes.conf.cpu().numpy()
         kpts_xy = res.keypoints.xy.cpu().numpy()
         kpts_conf = res.keypoints.conf.cpu().numpy() if res.keypoints.conf is not None else None
+        return cls._parse_arrays(
+            boxes_xyxy,
+            confs,
+            kpts_xy,
+            kpts_conf,
+            offset_ratio,
+            min_kpt_conf=min_kpt_conf,
+            validate_geometry=validate_geometry,
+        )
 
+    @staticmethod
+    def _parse_arrays(
+        boxes_xyxy: np.ndarray,
+        confs: np.ndarray,
+        kpts_xy: np.ndarray,
+        kpts_conf: np.ndarray | None,
+        offset_ratio: float,
+        *,
+        min_kpt_conf: float = 0.35,
+        validate_geometry: bool = True,
+    ) -> list[HoopDetection]:
+        dets: list[HoopDetection] = []
         for i in range(len(boxes_xyxy)):
             pts = kpts_xy[i]
             if len(pts) < 4:

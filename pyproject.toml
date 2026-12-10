@@ -11,6 +11,7 @@ requires-python = ">=3.10,<3.13"
 dependencies = [
     "fastapi>=0.115.0",
     "numpy>=1.24.0,<2.3.0",
+    "onnx>=1.16.0",
     "opencv-python>=4.8.0",
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
     "pyyaml>=6.0",
