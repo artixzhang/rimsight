@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import faulthandler
+import os
 import signal
 import socket
 import sys
+import threading
 import time
 
 from ..config import load_config, resolve_default_config_path
@@ -99,9 +101,16 @@ def main() -> None:
     if args.record_rgbd:
         cfg.recording.record_rgbd = True
 
+    restart_requested = threading.Event()
+
+    def _request_restart() -> None:
+        restart_requested.set()
+        service.stop()
+
     service = RimSightService(
         cfg,
         config_path=cfg_path,
+        on_restart_requested=_request_restart,
         replay_loop=True,
         replay_realtime=True,
     )
@@ -171,6 +180,10 @@ def main() -> None:
         if web_runner is not None:
             web_runner.stop()
         service.stop()
+        if restart_requested.is_set():
+            print("[rimsight-server] restarting cleanly with updated camera profile...", flush=True)
+            time.sleep(0.25)
+            os.execv(sys.executable, [sys.executable, *sys.argv])
         print("[rimsight-server] stopped cleanly.")
 
 

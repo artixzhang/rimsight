@@ -374,6 +374,8 @@
   }
 
   // ---------- Synchronized Binary WebSocket Stream ----------
+  let hasConnectedOnce = false;
+
   function connectWS() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws/live?view=${encodeURIComponent(activeView)}&fps=30`;
@@ -382,6 +384,12 @@
 
     ws.onopen = () => {
       $("conn-dot").classList.add("online");
+      if (hasConnectedOnce) {
+        loadConfigAndStatus();
+        loadCameraSettings();
+        showToast("Reconnected to RimSight");
+      }
+      hasConnectedOnce = true;
     };
 
     ws.onmessage = async (ev) => {
@@ -812,6 +820,11 @@
               body: JSON.stringify({ patch, reopen: true }),
             });
             camPendingInit = {};
+            if (r.restarting) {
+              applyInitBtn.textContent = "Restarting...";
+              showToast("Saved ZED profile — restarting service (auto-reconnecting)...");
+              return;
+            }
             if (r.schema) {
               camSchema = r.schema;
               renderCameraSettings(camSchema);
@@ -844,6 +857,10 @@
           method: "POST",
           body: JSON.stringify({ section: "all", reopen: true }),
         });
+        if (r.restarting) {
+          showToast("ZED defaults saved — restarting service (auto-reconnecting)...");
+          return;
+        }
         if (r.schema) {
           camSchema = r.schema;
           renderCameraSettings(camSchema);

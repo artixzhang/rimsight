@@ -31,6 +31,7 @@ class RimSightService:
         provider: CameraProvider | None = None,
         pipeline: Scene3DPipeline | None = None,
         on_frame: Callable[[RGBDFrame, SceneFrame, dict[str, Any]], None] | None = None,
+        on_restart_requested: Callable[[], None] | None = None,
         replay_loop: bool = False,
         replay_realtime: bool = False,
     ) -> None:
@@ -42,6 +43,7 @@ class RimSightService:
         self.publishers = PublisherHub(cfg.network)
         self.recorder = AsyncRecorder(cfg.recording)
         self._on_frame = on_frame
+        self._on_restart_requested = on_restart_requested
         self.replay_loop = bool(replay_loop)
         self.replay_realtime = bool(replay_realtime)
 
@@ -328,18 +330,29 @@ class RimSightService:
             res = prov.apply_settings(patch)
         needs_reopen = bool(res.get("requires_reopen", False))
         reopened = False
+        restarting = False
         if reopen and (needs_reopen or bool(res.get("changed"))):
-            rp = self._reopen_active_provider()
-            if not rp.get("ok"):
-                return rp
-            reopened = True
-            needs_reopen = False
+            # ZED SDK 5.0.x on Jetson can SIGSEGV inside libsl_zed.so on in-process NEURAL reopen;
+            # persist standalone profile and cleanly self-exec into a fresh CUDA/TensorRT process when available.
+            if prov.backend_name == "zed" and self._on_restart_requested is not None:
+                prov.save_settings()
+                restarting = True
+                needs_reopen = False
+                cb = self._on_restart_requested
+                threading.Timer(0.2, cb).start()
+            else:
+                rp = self._reopen_active_provider()
+                if not rp.get("ok"):
+                    return rp
+                reopened = True
+                needs_reopen = False
         return {
             "ok": True,
             "backend": prov.backend_name,
             "changed": res.get("changed", []),
             "requires_reopen": needs_reopen,
             "reopened": reopened,
+            "restarting": restarting,
             "schema": prov.get_settings_schema(),
         }
 
@@ -354,17 +367,26 @@ class RimSightService:
             res = prov.reset_settings(section)
         needs_reopen = bool(res.get("requires_reopen", False))
         reopened = False
+        restarting = False
         if reopen and needs_reopen:
-            rp = self._reopen_active_provider()
-            if not rp.get("ok"):
-                return rp
-            reopened = True
-            needs_reopen = False
+            if prov.backend_name == "zed" and self._on_restart_requested is not None:
+                prov.save_settings()
+                restarting = True
+                needs_reopen = False
+                cb = self._on_restart_requested
+                threading.Timer(0.2, cb).start()
+            else:
+                rp = self._reopen_active_provider()
+                if not rp.get("ok"):
+                    return rp
+                reopened = True
+                needs_reopen = False
         return {
             "ok": True,
             "backend": prov.backend_name,
             "requires_reopen": needs_reopen,
             "reopened": reopened,
+            "restarting": restarting,
             "schema": prov.get_settings_schema(),
         }
 
