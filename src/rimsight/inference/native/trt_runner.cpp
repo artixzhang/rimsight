@@ -50,15 +50,11 @@ struct TrtHandle {
 
     void* d_input = nullptr;
     void* d_output = nullptr;
-    float* h_input = nullptr;   // Pinned host staging for true async DMA
-    float* h_output = nullptr;  // Pinned host staging for true async DMA
     std::vector<void*> bindings;
     std::mutex mu;
 
     ~TrtHandle() {
         if (stream) cudaStreamSynchronize(stream);
-        if (h_input) cudaFreeHost(h_input);
-        if (h_output) cudaFreeHost(h_output);
         if (d_input) cudaFree(d_input);
         if (d_output) cudaFree(d_output);
         if (stream) cudaStreamDestroy(stream);
@@ -206,18 +202,6 @@ void* trt_create(const char* engine_path, char* err_buf, int err_buf_len) {
         return nullptr;
     }
 
-    ce = cudaMallocHost(reinterpret_cast<void**>(&h->h_input), h->input_elems * sizeof(float));
-    if (ce != cudaSuccess) {
-        write_err(err_buf, err_buf_len, std::string("cudaMallocHost(input) failed: ") + cudaGetErrorString(ce));
-        return nullptr;
-    }
-
-    ce = cudaMallocHost(reinterpret_cast<void**>(&h->h_output), h->output_elems * sizeof(float));
-    if (ce != cudaSuccess) {
-        write_err(err_buf, err_buf_len, std::string("cudaMallocHost(output) failed: ") + cudaGetErrorString(ce));
-        return nullptr;
-    }
-
 #if NV_TENSORRT_MAJOR >= 10
     if (!h->context->setTensorAddress(h->input_name.c_str(), h->d_input) ||
         !h->context->setTensorAddress(h->output_name.c_str(), h->d_output)) {
@@ -251,20 +235,24 @@ int trt_get_output_shape(void* handle, int* dims_out, int max_dims) {
     return n;
 }
 
-int trt_infer_submit(
+// Direct cached-host synchronous inference (avoids Tegra/Jetson uncached cudaMallocHost read penalty!)
+int trt_infer(
     void* handle,
     const float* input_f32,
     int input_elems,
+    float* output_f32,
+    int output_elems,
     char* err_buf,
     int err_buf_len
 ) {
-    if (!handle || !input_f32) {
-        write_err(err_buf, err_buf_len, "Null pointer passed to trt_infer_submit");
+    if (!handle || !input_f32 || !output_f32) {
+        write_err(err_buf, err_buf_len, "Null pointer passed to trt_infer");
         return -1;
     }
     auto* h = static_cast<TrtHandle*>(handle);
-    if (static_cast<size_t>(input_elems) != h->input_elems) {
-        write_err(err_buf, err_buf_len, "Input element count mismatch");
+    if (static_cast<size_t>(input_elems) != h->input_elems ||
+        static_cast<size_t>(output_elems) != h->output_elems) {
+        write_err(err_buf, err_buf_len, "Input/output element count mismatch");
         return -2;
     }
 
@@ -276,10 +264,9 @@ int trt_infer_submit(
         return -3;
     }
 
-    std::memcpy(h->h_input, input_f32, h->input_elems * sizeof(float));
     ce = cudaMemcpyAsync(
         h->d_input,
-        h->h_input,
+        input_f32,
         h->input_elems * sizeof(float),
         cudaMemcpyHostToDevice,
         h->stream
@@ -300,7 +287,7 @@ int trt_infer_submit(
     }
 
     ce = cudaMemcpyAsync(
-        h->h_output,
+        output_f32,
         h->d_output,
         h->output_elems * sizeof(float),
         cudaMemcpyDeviceToHost,
@@ -309,6 +296,53 @@ int trt_infer_submit(
     if (ce != cudaSuccess) {
         write_err(err_buf, err_buf_len, std::string("cudaMemcpyAsync D2H failed: ") + cudaGetErrorString(ce));
         return -5;
+    }
+
+    ce = cudaStreamSynchronize(h->stream);
+    if (ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaStreamSynchronize failed: ") + cudaGetErrorString(ce));
+        return -6;
+    }
+    return 0;
+}
+
+int trt_infer_submit(
+    void* handle,
+    const float* input_f32,
+    int input_elems,
+    char* err_buf,
+    int err_buf_len
+) {
+    if (!handle || !input_f32) {
+        write_err(err_buf, err_buf_len, "Null pointer passed to trt_infer_submit");
+        return -1;
+    }
+    auto* h = static_cast<TrtHandle*>(handle);
+    if (static_cast<size_t>(input_elems) != h->input_elems) {
+        write_err(err_buf, err_buf_len, "Input element count mismatch");
+        return -2;
+    }
+    std::lock_guard<std::mutex> lock(h->mu);
+    cudaError_t ce = cudaSetDevice(0);
+    if (ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaSetDevice(0) failed: ") + cudaGetErrorString(ce));
+        return -3;
+    }
+    ce = cudaMemcpyAsync(
+        h->d_input, input_f32, h->input_elems * sizeof(float), cudaMemcpyHostToDevice, h->stream
+    );
+    if (ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaMemcpyAsync H2D failed: ") + cudaGetErrorString(ce));
+        return -3;
+    }
+#if NV_TENSORRT_MAJOR >= 10
+    bool ok = h->context->enqueueV3(h->stream);
+#else
+    bool ok = h->context->enqueueV2(h->bindings.data(), h->stream, nullptr);
+#endif
+    if (!ok) {
+        write_err(err_buf, err_buf_len, "TensorRT enqueue failed");
+        return -4;
     }
     return 0;
 }
@@ -329,34 +363,25 @@ int trt_infer_wait(
         write_err(err_buf, err_buf_len, "Output element count mismatch");
         return -2;
     }
-
     std::lock_guard<std::mutex> lock(h->mu);
     cudaError_t ce = cudaSetDevice(0);
     if (ce != cudaSuccess) {
         write_err(err_buf, err_buf_len, std::string("cudaSetDevice(0) failed: ") + cudaGetErrorString(ce));
         return -6;
     }
+    ce = cudaMemcpyAsync(
+        output_f32, h->d_output, h->output_elems * sizeof(float), cudaMemcpyDeviceToHost, h->stream
+    );
+    if (ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaMemcpyAsync D2H failed: ") + cudaGetErrorString(ce));
+        return -5;
+    }
     ce = cudaStreamSynchronize(h->stream);
     if (ce != cudaSuccess) {
         write_err(err_buf, err_buf_len, std::string("cudaStreamSynchronize failed: ") + cudaGetErrorString(ce));
         return -6;
     }
-    std::memcpy(output_f32, h->h_output, h->output_elems * sizeof(float));
     return 0;
-}
-
-int trt_infer(
-    void* handle,
-    const float* input_f32,
-    int input_elems,
-    float* output_f32,
-    int output_elems,
-    char* err_buf,
-    int err_buf_len
-) {
-    int rc = trt_infer_submit(handle, input_f32, input_elems, err_buf, err_buf_len);
-    if (rc != 0) return rc;
-    return trt_infer_wait(handle, output_f32, output_elems, err_buf, err_buf_len);
 }
 
 void trt_destroy(void* handle) {

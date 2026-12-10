@@ -46,9 +46,10 @@ class RimSightService:
         self.replay_realtime = bool(replay_realtime)
 
         self._stop_event = threading.Event()
-        self._capture_stop = threading.Event()
         self._cfg_lock = threading.RLock()
         self._provider_lock = threading.Lock()
+        self._cap_cmd_lock = threading.Lock()
+        self._cap_cmd: tuple[str, Any, threading.Event, dict[str, Any]] | None = None
         self._mailbox_cond = threading.Condition()
         self._latest_rgbd: RGBDFrame | None = None
         self._capture_eof: bool = False
@@ -91,20 +92,31 @@ class RimSightService:
                 replay_loop=self.replay_loop,
                 replay_realtime=self.replay_realtime,
             )
-        self.provider.open()
-        self.publishers.open()
 
+        # Open & run the camera provider exclusively on ONE persistent capture thread
+        # (strict single-thread affinity prevents ZED SDK / Jetson CUDA context crashes on reopen).
+        init_done = threading.Event()
+        init_err: list[BaseException] = []
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop,
+            args=(init_done, init_err),
+            name="rimsight-capture",
+            daemon=True,
+        )
+        self._capture_thread.start()
+        init_done.wait()
+        if init_err:
+            self._stop_event.set()
+            self._capture_thread.join(timeout=3.0)
+            raise init_err[0]
+
+        self.publishers.open()
         if self.cfg.recording.auto_start:
             self.start_recording()
 
-        self._capture_stop.clear()
-        self._capture_thread = threading.Thread(
-            target=self._capture_loop, name="rimsight-capture", daemon=True
-        )
         self._infer_thread = threading.Thread(
             target=self._infer_loop, name="rimsight-infer", daemon=True
         )
-        self._capture_thread.start()
         self._infer_thread.start()
 
         if self.cfg.network.control_enabled:
@@ -116,19 +128,21 @@ class RimSightService:
     def stop(self) -> None:
         """Gracefully stop all threads, flush active recordings, and release sockets/camera."""
         self._stop_event.set()
-        self._capture_stop.set()
         with self._mailbox_cond:
             self._mailbox_cond.notify_all()
 
         for th in (self._capture_thread, self._infer_thread, self._control_thread):
             if th is not None and th.is_alive():
-                th.join(timeout=3.0)
+                th.join(timeout=4.0)
 
         if self.recorder.active:
             self.recorder.stop()
         self.publishers.close()
         if self.provider is not None:
-            self.provider.close()
+            try:
+                self.provider.close()
+            except Exception:
+                pass
             if self._external_provider is None:
                 self.provider = None
 
@@ -269,44 +283,30 @@ class RimSightService:
             return self.save_camera_settings(req.get("path"))
         return {"ok": False, "error": f"unknown command '{cmd}'"}
 
+    def _dispatch_capture_cmd(self, action: str, payload: Any = None) -> dict[str, Any]:
+        """Run a provider lifecycle command (reopen/switch) on the persistent capture thread."""
+        if self._capture_thread is None or not self._capture_thread.is_alive():
+            return {"ok": False, "error": "capture thread is not running"}
+        done = threading.Event()
+        result: dict[str, Any] = {}
+        with self._cap_cmd_lock:
+            self._cap_cmd = (action, payload, done, result)
+        if not done.wait(timeout=30.0):
+            return {"ok": False, "error": f"camera {action} timed out"}
+        return result
+
     def _reopen_active_provider(self) -> dict[str, Any]:
-        """Close and reopen the current provider in-place, serialized against GPU inference."""
+        """Close and reopen the current provider on the same capture thread, serialized with GPU inference."""
         with self._provider_lock:
-            prov = self.provider
-            if prov is None:
+            if self.provider is None:
                 return {"ok": False, "error": "no active camera provider"}
-            self._capture_stop.set()
-            if self._capture_thread is not None and self._capture_thread.is_alive():
-                self._capture_thread.join(timeout=3.0)
-
-            # Serialize close/open against _infer_thread GPU TensorRT execution to prevent CUDA context races
-            with self._cfg_lock:
-                try:
-                    prov.close()
-                except Exception:
-                    pass
-                time.sleep(0.15)
-                try:
-                    prov.open()
-                except Exception as exc:
-                    return {"ok": False, "error": str(exc)}
-                if self.pipeline is not None:
-                    self.pipeline.reset_trackers()
-
-            with self._mailbox_cond:
-                self._latest_rgbd = None
-                self._capture_eof = False
-            self._capture_stop.clear()
-            self._capture_thread = threading.Thread(
-                target=self._capture_loop, name="rimsight-capture", daemon=True
-            )
-            self._capture_thread.start()
-            if self._infer_thread is None or not self._infer_thread.is_alive():
+            res = self._dispatch_capture_cmd("reopen")
+            if res.get("ok") and (self._infer_thread is None or not self._infer_thread.is_alive()):
                 self._infer_thread = threading.Thread(
                     target=self._infer_loop, name="rimsight-infer", daemon=True
                 )
                 self._infer_thread.start()
-            return {"ok": True, "camera": prov.label}
+            return res
 
     def get_camera_settings(self) -> dict[str, Any]:
         """Return backend-specific hardware settings schema & values (None if backend has none)."""
@@ -379,11 +379,10 @@ class RimSightService:
         return {"ok": True, "backend": prov.backend_name, "path": saved}
 
     def switch_camera(self, camera_patch: dict[str, Any]) -> dict[str, Any]:
-        """Hot-switch camera backend/source/resolution at runtime without stopping the server."""
+        """Hot-switch camera backend/source/resolution on the persistent capture thread."""
         if not isinstance(camera_patch, dict):
             return {"ok": False, "error": "camera_patch must be a dict"}
         with self._provider_lock:
-            # Build candidate config first and test opening before disturbing running state
             with self._cfg_lock:
                 cand_cfg = RimSightConfig.from_dict(self.cfg.to_dict())
                 cand_cfg.apply_patch({"camera": camera_patch})
@@ -396,10 +395,43 @@ class RimSightService:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
 
-            # Stop existing capture thread & serialize device close/open against GPU inference
-            self._capture_stop.set()
-            if self._capture_thread is not None and self._capture_thread.is_alive():
-                self._capture_thread.join(timeout=3.0)
+            res = self._dispatch_capture_cmd("switch", (new_provider, cand_cfg.camera))
+            if res.get("ok") and (self._infer_thread is None or not self._infer_thread.is_alive()):
+                self._infer_thread = threading.Thread(
+                    target=self._infer_loop, name="rimsight-infer", daemon=True
+                )
+                self._infer_thread.start()
+            return res
+
+    def _handle_capture_cmd(
+        self, action: str, payload: Any, result: dict[str, Any]
+    ) -> None:
+        if action == "reopen":
+            prov = self.provider
+            if prov is None:
+                result.update({"ok": False, "error": "no active camera provider"})
+                return
+            with self._cfg_lock:
+                try:
+                    prov.close()
+                except Exception:
+                    pass
+                time.sleep(0.15)
+                try:
+                    prov.open()
+                except Exception as exc:
+                    result.update({"ok": False, "error": str(exc)})
+                    return
+                if self.pipeline is not None:
+                    self.pipeline.reset_trackers()
+            with self._mailbox_cond:
+                self._latest_rgbd = None
+                self._capture_eof = False
+            result.update({"ok": True, "camera": prov.label})
+            return
+
+        if action == "switch":
+            new_provider, new_cam_cfg = payload
             old_provider = self.provider
             with self._cfg_lock:
                 if old_provider is not None:
@@ -414,64 +446,90 @@ class RimSightService:
                     if old_provider is not None:
                         try:
                             old_provider.open()
-                            self._capture_stop.clear()
-                            self._capture_thread = threading.Thread(
-                                target=self._capture_loop, name="rimsight-capture", daemon=True
-                            )
-                            self._capture_thread.start()
                         except Exception:
                             pass
-                    return {"ok": False, "error": str(exc)}
-
-                self.cfg.camera = cand_cfg.camera
+                    result.update({"ok": False, "error": str(exc)})
+                    return
+                self.cfg.camera = new_cam_cfg
+                self.provider = new_provider
+                self._external_provider = None
                 if self.pipeline is not None:
                     self.pipeline.reset_trackers()
-
-            self.provider = new_provider
-            self._external_provider = None
             with self._mailbox_cond:
                 self._latest_rgbd = None
                 self._capture_eof = False
-            self._capture_stop.clear()
-            self._capture_thread = threading.Thread(
-                target=self._capture_loop, name="rimsight-capture", daemon=True
+            result.update(
+                {
+                    "ok": True,
+                    "camera": new_provider.label,
+                    "config": self.cfg.to_dict()["camera"],
+                }
             )
-            self._capture_thread.start()
-            if self._infer_thread is None or not self._infer_thread.is_alive():
-                self._infer_thread = threading.Thread(
-                    target=self._infer_loop, name="rimsight-infer", daemon=True
-                )
-                self._infer_thread.start()
-            return {
-                "ok": True,
-                "camera": new_provider.label,
-                "config": self.cfg.to_dict()["camera"],
-            }
 
-    def _capture_loop(self) -> None:
-        provider = self.provider
-        if provider is None:
+    def _capture_loop(
+        self, init_done: threading.Event, init_err: list[BaseException]
+    ) -> None:
+        try:
+            assert self.provider is not None
+            self.provider.open()
+        except BaseException as exc:
+            init_err.append(exc)
+            init_done.set()
             return
-        while not self._stop_event.is_set() and not self._capture_stop.is_set():
-            tc0 = time.perf_counter()
-            frame = provider.read()
-            cap_ms = (time.perf_counter() - tc0) * 1000.0
-            if frame is None:
-                if provider.is_live:
-                    time.sleep(0.002)
-                    continue
-                with self._mailbox_cond:
-                    self._capture_eof = True
-                    self._mailbox_cond.notify_all()
-                break
+        init_done.set()
 
-            with self._state_lock:
-                self._smooth_cap_ms = (
-                    cap_ms if self._smooth_cap_ms == 0.0 else 0.85 * self._smooth_cap_ms + 0.15 * cap_ms
-                )
-            with self._mailbox_cond:
-                self._latest_rgbd = frame
-                self._mailbox_cond.notify()
+        try:
+            while not self._stop_event.is_set():
+                # Check for pending lifecycle command (reopen / switch) to run on THIS thread
+                cmd = None
+                with self._cap_cmd_lock:
+                    if self._cap_cmd is not None:
+                        cmd = self._cap_cmd
+                        self._cap_cmd = None
+                if cmd is not None:
+                    action, payload, done_ev, res_box = cmd
+                    try:
+                        self._handle_capture_cmd(action, payload, res_box)
+                    except Exception as exc:
+                        res_box.update({"ok": False, "error": str(exc)})
+                    finally:
+                        done_ev.set()
+                    continue
+
+                provider = self.provider
+                if provider is None:
+                    time.sleep(0.01)
+                    continue
+
+                tc0 = time.perf_counter()
+                frame = provider.read()
+                cap_ms = (time.perf_counter() - tc0) * 1000.0
+                if frame is None:
+                    if provider.is_live:
+                        time.sleep(0.002)
+                        continue
+                    with self._mailbox_cond:
+                        self._capture_eof = True
+                        self._mailbox_cond.notify_all()
+                    # Stay alive briefly to service potential hot-switch commands, or exit if non-looping
+                    time.sleep(0.05)
+                    if not self.replay_loop:
+                        break
+                    continue
+
+                with self._state_lock:
+                    self._smooth_cap_ms = (
+                        cap_ms if self._smooth_cap_ms == 0.0 else 0.85 * self._smooth_cap_ms + 0.15 * cap_ms
+                    )
+                with self._mailbox_cond:
+                    self._latest_rgbd = frame
+                    self._mailbox_cond.notify()
+        finally:
+            if self.provider is not None:
+                try:
+                    self.provider.close()
+                except Exception:
+                    pass
 
     def _infer_loop(self) -> None:
         assert self.pipeline is not None

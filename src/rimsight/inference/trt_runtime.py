@@ -323,10 +323,26 @@ class TensorRTRunner:
             raise RuntimeError(f"trt_infer_wait failed (rc={rc}): {err_buf.value.decode('utf-8', 'replace')}")
         return self._output_buf.copy() if copy else self._output_buf
 
-    def infer(self, input_tensor: np.ndarray) -> np.ndarray:
-        """Run synchronous GPU inference on a contiguous float32 NCHW tensor; returns a copy of output."""
-        self.submit(input_tensor)
-        return self.wait(copy=True)
+    def infer(self, input_tensor: np.ndarray, *, copy: bool = False) -> np.ndarray:
+        """Run single-call synchronous GPU inference directly on cached host buffers."""
+        if self._handle is None:
+            raise RuntimeError("TensorRTRunner has been closed")
+        inp = np.ascontiguousarray(input_tensor, dtype=np.float32)
+        if inp.size != self._input_elems:
+            raise ValueError(f"Expected input size {self._input_elems} ({self.input_shape}), got {inp.shape}")
+        err_buf = ctypes.create_string_buffer(512)
+        rc = self._lib.trt_infer(
+            self._handle,
+            inp.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._input_elems,
+            self._output_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            self._output_elems,
+            err_buf,
+            len(err_buf),
+        )
+        if rc != 0:
+            raise RuntimeError(f"trt_infer failed (rc={rc}): {err_buf.value.decode('utf-8', 'replace')}")
+        return self._output_buf.copy() if copy else self._output_buf
 
     def close(self) -> None:
         if self._handle is not None:

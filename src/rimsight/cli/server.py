@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import signal
 import socket
 import sys
@@ -23,6 +24,7 @@ def _detect_lan_ip() -> str:
 
 
 def main() -> None:
+    faulthandler.enable()
     parser = argparse.ArgumentParser(
         description="Run RimSight headless 3D perception, ZMQ/UDP publisher, remote RPC, and LAN Web console."
     )
