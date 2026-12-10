@@ -60,7 +60,7 @@ def _maybe_prefer_engine(pt_path: Path, *, explicit_weights: bool, device: str) 
             return engine_cand
         raise FileNotFoundError(
             f"TensorRT requested (--device {device}) but compiled engine not found: {engine_cand}\n"
-            "Build it on this device with: rimsight-export --from-onnx --target both"
+            "Build it on this device with: rimsight-export --from-onnx --target all"
         )
     if req == "auto" and not explicit_weights and engine_cand.exists():
         from ..inference.trt_runtime import is_native_trt_available
@@ -305,6 +305,7 @@ class HoopDetector:
         conf: float | None = None,
         offset_ratio: float | None = None,
         validate_geometry: bool | None = None,
+        precomputed: tuple[np.ndarray, float, tuple[int, int]] | None = None,
     ) -> list[HoopDetection]:
         """Run inference on a single BGR OpenCV frame and return detected backboards/hoops."""
         use_conf = self.conf if conf is None else conf
@@ -314,7 +315,10 @@ class HoopDetector:
         if self._trt_runner is not None:
             from ..inference.yolo_post import decode_yolo_pose, letterbox_bgr
 
-            blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
+            if precomputed is not None:
+                blob, ratio, pad = precomputed
+            else:
+                blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
             raw_out = self._trt_runner.infer(blob)
             boxes_xyxy, confs, kpts_xy, kpts_conf = decode_yolo_pose(
                 raw_out,

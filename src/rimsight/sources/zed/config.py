@@ -245,9 +245,10 @@ def build_zed_settings_schema(
                         "label": "Depth Model",
                         "type": "segmented",
                         "options": [
-                            {"value": "NEURAL_LIGHT", "label": "NEURAL LIGHT"},
+                            {"value": "PERFORMANCE", "label": "PERF"},
+                            {"value": "NEURAL_LIGHT", "label": "LIGHT"},
                             {"value": "NEURAL", "label": "NEURAL"},
-                            {"value": "NEURAL_PLUS", "label": "NEURAL PLUS"},
+                            {"value": "NEURAL_PLUS", "label": "PLUS"},
                         ],
                     },
                     {

@@ -47,7 +47,7 @@ uv sync --extra zed50
 | 类别 | 命令 | 作用 | 常用示例 |
 | --- | --- | --- | --- |
 | **核心部署** | `rimsight-server` | 启动后台 3D 感知、ZMQ/UDP 广播、远程 RPC 与局域网 Web 控制台（推荐生产入口） | `rimsight-server --backend zed` |
-| **核心部署** | `rimsight-export` | 导出静态 ONNX 并编译本机原生 TensorRT FP16 `.engine` 与 C-ABI 动态库 | `rimsight-export --format trt-native --target both` |
+| **核心部署** | `rimsight-export` | 导出静态 ONNX 并编译本机原生 TensorRT FP16 `.engine` 与 C-ABI 动态库 | `rimsight-export --format trt-native --target all` |
 | **运维与观测** | `rimsight-ctl` | 通过 ZMQ `REP` 远程查询状态、启停录制、热更新配置或写回 YAML | `rimsight-ctl status` / `rimsight-ctl record-start` |
 | **运维与观测** | `rimsight-listen` | 订阅并实时打印 ZMQ `PUB` 或 UDP 广播的 3D 刚体/标记点数据流 | `rimsight-listen --endpoint tcp://127.0.0.1:5560` |
 | **本地调试** | `rimsight-live` | 启动本地 OpenCV 窗口实时预览与快捷键调参（支持列举摄像头 `--list-cameras`） | `rimsight-live --backend opencv --source auto` |
@@ -109,11 +109,11 @@ uv run rimsight-live --backend opencv --source auto
 uv run --extra zed rimsight-live --backend zed
 
 # 导出并编译原生 TensorRT FP16 引擎（Unitree G1 JetPack 5.1.1 / Linux CUDA 通用，绕过 PyTorch CUDA 依赖）
-uv run --extra zed50 rimsight-export --format trt-native --target both
+uv run --no-sync rimsight-export --format trt-native --target all
 
 # 编译生成 weights/hoop-yolo26s-pose.engine 与 weights/ball-yolo26n.engine 后，
 # rimsight-server 会自动优先通过原生 TensorRT C-ABI 在 Orin GPU 上以 FP16 推理（无需 PyTorch CUDA）
-uv run --extra zed50 rimsight-server --backend zed
+uv run --no-sync rimsight-server --backend zed
 ```
 
 **`rimsight-live` 快捷键**：`q`/`ESC` 退出 · `b` 切换检测目标（双目标/篮筐/篮球） · `p` 切换 3D 叠加 · `d` 切换深度画中画 · `k` 切换篮球卡尔曼滤波 · `t` 切换篮板稳像 · `c` 切换摄像头 · `m` 镜像 · `s` 截图 · `Space` 暂停。

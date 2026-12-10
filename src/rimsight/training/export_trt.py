@@ -3,9 +3,9 @@
 Supports zero-PyTorch-CUDA deployment on Unitree G1 (JetPack 5.1.1 / CUDA 11.4 / TensorRT 8.5)
 as well as TensorRT 10.x Linux CUDA PCs:
   1. Export portable ONNX (works on CPU/GPU):
-       rimsight-export --format onnx --target both
+       rimsight-export --format onnx --target all
   2. Compile host-native TensorRT FP16 engines + C-ABI runtime shim on target Jetson/PC:
-       rimsight-export --from-onnx --target both
+       rimsight-export --from-onnx --target all
 """
 
 from __future__ import annotations
@@ -68,9 +68,9 @@ def export_to_onnx(
 
 def _resolve_target_paths(args: argparse.Namespace) -> list[Path]:
     paths: list[Path] = []
-    if args.target in ("both", "hoop"):
+    if args.target in ("all", "hoop"):
         paths.append(resolve_default_weights(args.weights))
-    if args.target in ("both", "ball"):
+    if args.target in ("all", "ball"):
         paths.append(resolve_default_ball_weights(args.ball_weights))
     return paths
 
@@ -82,9 +82,9 @@ def main() -> None:
     parser.add_argument(
         "--target",
         type=str,
-        choices=("both", "hoop", "ball"),
-        default="both",
-        help="Which model(s) to export/compile (default: both)",
+        choices=("all", "hoop", "ball"),
+        default="all",
+        help="Which model(s) to export/compile (default: all)",
     )
     parser.add_argument(
         "--format",
@@ -136,7 +136,7 @@ def main() -> None:
                 "Host TensorRT/CUDA C++ toolchain is incomplete for native TensorRT build.\n"
                 f"Detected: { {k: str(v) for k, v in tc.items()} }\n"
                 "On Jetson Orin / JetPack 5: sudo apt-get install tensorrt libnvinfer-dev\n"
-                "Or export portable ONNX here with: rimsight-export --format onnx --target both"
+                "Or export portable ONNX here with: rimsight-export --format onnx --target all"
             )
         so_path = build_trt_library()
         print(f"[rimsight-export] Native TensorRT C-ABI shim ready -> {so_path}")

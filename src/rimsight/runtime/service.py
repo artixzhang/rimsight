@@ -60,6 +60,8 @@ class RimSightService:
         self._latest_depth_m: Any = None
         self._seq: int = 0
         self._smooth_fps: float = 0.0
+        self._smooth_cap_ms: float = 0.0
+        self._smooth_infer_ms: float = 0.0
         self._started_at: float = 0.0
 
         self._capture_thread: threading.Thread | None = None
@@ -141,6 +143,8 @@ class RimSightService:
         with self._state_lock:
             seq = self._seq
             fps = self._smooth_fps
+            cap_ms = self._smooth_cap_ms
+            infer_ms = self._smooth_infer_ms
             latest = self._latest_payload
         with self._cfg_lock:
             mode = self.cfg.detection.mode
@@ -150,6 +154,8 @@ class RimSightService:
             "running": not self._stop_event.is_set(),
             "uptime_s": round(max(0.0, time.time() - self._started_at), 2) if self._started_at else 0.0,
             "fps": round(fps, 2),
+            "cap_ms": round(cap_ms, 1),
+            "infer_ms": round(infer_ms, 1),
             "seq": int(seq),
             "camera": self.provider.label if self.provider is not None else None,
             "device": describe_device(self.pipeline.active_device) if self.pipeline is not None else None,
@@ -264,7 +270,7 @@ class RimSightService:
         return {"ok": False, "error": f"unknown command '{cmd}'"}
 
     def _reopen_active_provider(self) -> dict[str, Any]:
-        """Close and reopen the current provider in-place, preserving its updated in-memory settings."""
+        """Close and reopen the current provider in-place, serialized against GPU inference."""
         with self._provider_lock:
             prov = self.provider
             if prov is None:
@@ -272,18 +278,21 @@ class RimSightService:
             self._capture_stop.set()
             if self._capture_thread is not None and self._capture_thread.is_alive():
                 self._capture_thread.join(timeout=3.0)
-            try:
-                prov.close()
-            except Exception:
-                pass
-            try:
-                prov.open()
-            except Exception as exc:
-                return {"ok": False, "error": str(exc)}
 
+            # Serialize close/open against _infer_thread GPU TensorRT execution to prevent CUDA context races
             with self._cfg_lock:
+                try:
+                    prov.close()
+                except Exception:
+                    pass
+                time.sleep(0.15)
+                try:
+                    prov.open()
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
                 if self.pipeline is not None:
                     self.pipeline.reset_trackers()
+
             with self._mailbox_cond:
                 self._latest_rgbd = None
                 self._capture_eof = False
@@ -387,34 +396,33 @@ class RimSightService:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
 
-            # Stop existing capture thread & close old provider cleanly so device can be reopened
+            # Stop existing capture thread & serialize device close/open against GPU inference
             self._capture_stop.set()
             if self._capture_thread is not None and self._capture_thread.is_alive():
                 self._capture_thread.join(timeout=3.0)
             old_provider = self.provider
-            if old_provider is not None:
-                try:
-                    old_provider.close()
-                except Exception:
-                    pass
-
-            try:
-                new_provider.open()
-            except Exception as exc:
-                # Attempt to restore previous provider on failure
+            with self._cfg_lock:
                 if old_provider is not None:
                     try:
-                        old_provider.open()
-                        self._capture_stop.clear()
-                        self._capture_thread = threading.Thread(
-                            target=self._capture_loop, name="rimsight-capture", daemon=True
-                        )
-                        self._capture_thread.start()
+                        old_provider.close()
                     except Exception:
                         pass
-                return {"ok": False, "error": str(exc)}
+                    time.sleep(0.15)
+                try:
+                    new_provider.open()
+                except Exception as exc:
+                    if old_provider is not None:
+                        try:
+                            old_provider.open()
+                            self._capture_stop.clear()
+                            self._capture_thread = threading.Thread(
+                                target=self._capture_loop, name="rimsight-capture", daemon=True
+                            )
+                            self._capture_thread.start()
+                        except Exception:
+                            pass
+                    return {"ok": False, "error": str(exc)}
 
-            with self._cfg_lock:
                 self.cfg.camera = cand_cfg.camera
                 if self.pipeline is not None:
                     self.pipeline.reset_trackers()
@@ -445,7 +453,9 @@ class RimSightService:
         if provider is None:
             return
         while not self._stop_event.is_set() and not self._capture_stop.is_set():
+            tc0 = time.perf_counter()
             frame = provider.read()
+            cap_ms = (time.perf_counter() - tc0) * 1000.0
             if frame is None:
                 if provider.is_live:
                     time.sleep(0.002)
@@ -455,6 +465,10 @@ class RimSightService:
                     self._mailbox_cond.notify_all()
                 break
 
+            with self._state_lock:
+                self._smooth_cap_ms = (
+                    cap_ms if self._smooth_cap_ms == 0.0 else 0.85 * self._smooth_cap_ms + 0.15 * cap_ms
+                )
             with self._mailbox_cond:
                 self._latest_rgbd = frame
                 self._mailbox_cond.notify()
@@ -480,6 +494,7 @@ class RimSightService:
             t0 = time.perf_counter()
             with self._cfg_lock:
                 scene = self.pipeline.process(rgbd, timestamp_mono=t0)
+            infer_ms = (time.perf_counter() - t0) * 1000.0
 
             rec_compact = self.recorder.compact_status()
             payload = scene.to_mocap_payload(self._seq, recording=rec_compact)
@@ -509,6 +524,9 @@ class RimSightService:
             with self._state_lock:
                 self._seq += 1
                 self._smooth_fps = inst_fps if self._smooth_fps == 0.0 else 0.85 * self._smooth_fps + 0.15 * inst_fps
+                self._smooth_infer_ms = (
+                    infer_ms if self._smooth_infer_ms == 0.0 else 0.85 * self._smooth_infer_ms + 0.15 * infer_ms
+                )
                 self._latest_scene = scene
                 self._latest_payload = payload
                 self._latest_color_bgr = rgbd.color_bgr

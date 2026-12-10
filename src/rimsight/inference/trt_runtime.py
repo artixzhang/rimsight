@@ -183,7 +183,7 @@ def compile_onnx_to_engine(
             "On Jetson Orin / JetPack, install it with: sudo apt-get install tensorrt"
         )
 
-    # Detect whether this trtexec supports --memPoolSize (TRT >= 8.4) or legacy --workspace
+    # Detect whether this trtexec supports --memPoolSize (TRT >= 8.4), --timingCacheFile, or legacy --workspace
     help_txt = subprocess.run([str(trtexec), "--help"], capture_output=True, text=True).stdout
     cmd = [str(trtexec), f"--onnx={src}", f"--saveEngine={dst}"]
     if fp16:
@@ -192,8 +192,16 @@ def compile_onnx_to_engine(
         cmd.append(f"--memPoolSize=workspace:{int(workspace_mb)}M")
     elif "--workspace" in help_txt:
         cmd.append(f"--workspace={int(workspace_mb)}")
+    if "--timingCacheFile" in help_txt:
+        DEFAULT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache_file = DEFAULT_CACHE_DIR / "trt_timing.cache"
+        cmd.append(f"--timingCacheFile={cache_file}")
 
-    print(f"[rimsight-trt] Compiling {src.name} -> {dst.name} ({'FP16' if fp16 else 'FP32'})...")
+    print(
+        f"[rimsight-trt] Compiling {src.name} -> {dst.name} ({'FP16' if fp16 else 'FP32'})...\n"
+        "[rimsight-trt] Note: On Jetson Orin, first-time TensorRT tactic auto-tuning takes ~5-10 min per model "
+        "(this only runs once; subsequent launches load .engine in <1s)."
+    )
     res = subprocess.run(cmd)
     if res.returncode != 0 or not dst.exists():
         raise RuntimeError(f"trtexec failed with exit code {res.returncode}")

@@ -305,11 +305,28 @@ class Scene3DPipeline:
         frame = rgbd.color_bgr
         eff_offset = self.cfg.physical.effective_hoop_offset_ratio
 
+        # Share single letterbox preprocessing when both detectors run native TensorRT with identical input shape
+        shared_trt_blob: tuple[np.ndarray, float, tuple[int, int]] | None = None
+        if (
+            self.cfg.detection.mode == "both"
+            and self.hoop_detector is not None
+            and self.ball_detector is not None
+            and getattr(self.hoop_detector, "_trt_runner", None) is not None
+            and getattr(self.ball_detector, "_trt_runner", None) is not None
+            and self.hoop_detector._trt_runner.input_hw == self.ball_detector._trt_runner.input_hw
+        ):
+            from .inference.yolo_post import letterbox_bgr
+
+            shared_trt_blob = letterbox_bgr(frame, new_shape=self.hoop_detector._trt_runner.input_hw)
+
         # 1. 2D detection + 2D tracking
         hoops_2d: list[HoopDetection] = []
         if self.hoop_detector is not None and self.cfg.detection.mode in ("both", "hoop"):
             raw_hoops = self.hoop_detector.detect(
-                frame, conf=self.cfg.detection.hoop_conf, offset_ratio=eff_offset
+                frame,
+                conf=self.cfg.detection.hoop_conf,
+                offset_ratio=eff_offset,
+                precomputed=shared_trt_blob,
             )
             hoops_2d = (
                 self.hoop_tracker.update(raw_hoops, offset_ratio=eff_offset, timestamp=t)
@@ -323,6 +340,7 @@ class Scene3DPipeline:
                 frame,
                 conf=self.cfg.detection.ball_conf,
                 occlusion_completion=self.cfg.solver.occlusion_completion,
+                precomputed=shared_trt_blob,
             )
             balls_2d = self.ball_tracker.update(
                 raw_balls, frame_shape=frame.shape[:2], timestamp=t

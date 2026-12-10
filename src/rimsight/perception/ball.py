@@ -169,6 +169,7 @@ class BallDetector:
         frame_bgr: np.ndarray,
         conf: float | None = None,
         occlusion_completion: bool | None = None,
+        precomputed: tuple[np.ndarray, float, tuple[int, int]] | None = None,
     ) -> list[BallDetection]:
         """Run inference on a single BGR frame and return detected basketballs."""
         use_conf = self.conf if conf is None else float(conf)
@@ -177,7 +178,10 @@ class BallDetector:
         if self._trt_runner is not None:
             from ..inference.yolo_post import decode_yolo_detect, letterbox_bgr
 
-            blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
+            if precomputed is not None:
+                blob, ratio, pad = precomputed
+            else:
+                blob, ratio, pad = letterbox_bgr(frame_bgr, new_shape=self._trt_runner.input_hw)
             raw_out = self._trt_runner.infer(blob)
             boxes_xyxy, confs = decode_yolo_detect(
                 raw_out,

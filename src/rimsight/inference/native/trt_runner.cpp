@@ -85,6 +85,12 @@ void* trt_create(const char* engine_path, char* err_buf, int err_buf_len) {
         return nullptr;
     }
 
+    cudaError_t init_ce = cudaSetDevice(0);
+    if (init_ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaSetDevice(0) failed: ") + cudaGetErrorString(init_ce));
+        return nullptr;
+    }
+
     std::ifstream file(engine_path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         write_err(err_buf, err_buf_len, std::string("Cannot open engine file: ") + engine_path);
@@ -245,7 +251,15 @@ int trt_infer(
 
     std::lock_guard<std::mutex> lock(h->mu);
 
-    cudaError_t ce = cudaMemcpyAsync(
+    // Ensure the calling thread always has CUDA device 0 primary context bound
+    // (guards against another thread closing/reopening a ZED SDK CUDA context).
+    cudaError_t ce = cudaSetDevice(0);
+    if (ce != cudaSuccess) {
+        write_err(err_buf, err_buf_len, std::string("cudaSetDevice(0) failed: ") + cudaGetErrorString(ce));
+        return -3;
+    }
+
+    ce = cudaMemcpyAsync(
         h->d_input,
         input_f32,
         h->input_elems * sizeof(float),

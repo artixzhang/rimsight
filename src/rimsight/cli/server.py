@@ -149,8 +149,10 @@ def main() -> None:
                 rec = cur["recording"]
                 rec_str = f"REC({rec['session']}:{rec['frames']}f)" if rec["active"] else "idle"
                 line = (
-                    f"[rimsight-server] FPS={cur['fps']:5.1f} | seq={cur['seq']:<6d} | "
-                    f"basket={cur['basket_status']:<7s} | ball={cur['ball_status']:<7s} | {rec_str}"
+                    f"[rimsight-server] FPS={cur['fps']:5.1f} "
+                    f"(cap={cur.get('cap_ms', 0.0):4.1f}ms inf={cur.get('infer_ms', 0.0):4.1f}ms) | "
+                    f"seq={cur['seq']:<6d} | basket={cur['basket_status']:<7s} | "
+                    f"ball={cur['ball_status']:<7s} | {rec_str}"
                 )
                 if is_tty:
                     sys.stdout.write(f"\r\033[K{line}")
