@@ -536,9 +536,9 @@ class OneEuroFilter:
 
     def __init__(
         self,
-        min_cutoff: float = 0.9,
-        beta: float = 3.5,
-        d_cutoff: float = 1.0,
+        min_cutoff: float = 2.5,
+        beta: float = 18.0,
+        d_cutoff: float = 4.0,
     ) -> None:
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
@@ -621,13 +621,14 @@ class HoopTracker:
     def __init__(
         self,
         *,
-        min_hits: int = 3,
-        max_missed: int = 4,
+        min_hits: int = 2,
+        max_missed: int = 2,
         iou_threshold: float = 0.25,
-        min_cutoff: float = 0.9,
-        beta: float = 3.5,
-        d_cutoff: float = 1.0,
+        min_cutoff: float = 2.5,
+        beta: float = 18.0,
+        d_cutoff: float = 4.0,
         single_corner_jump_ratio: float = 0.16,
+        fast_motion_snap_ratio: float = 0.04,
     ) -> None:
         self.min_hits = max(1, int(min_hits))
         self.max_missed = max(0, int(max_missed))
@@ -636,6 +637,7 @@ class HoopTracker:
         self.beta = float(beta)
         self.d_cutoff = float(d_cutoff)
         self.single_corner_jump_ratio = float(single_corner_jump_ratio)
+        self.fast_motion_snap_ratio = float(fast_motion_snap_ratio)
         self._tracks: list[_HoopTrackState] = []
         self._next_id = 1
 
@@ -704,6 +706,14 @@ class HoopTracker:
                 if trk.confirmed
                 else det.corners_xy
             )
+
+            # Fast rigid camera motion: if the entire quad shifted coherently beyond
+            # fast_motion_snap_ratio * diag, reset filter lag so corners stay locked without trailing.
+            rigid_shift = float(np.linalg.norm(np.median(meas_corners - trk.corners_xy, axis=0)))
+            if trk.confirmed and rigid_shift > self.fast_motion_snap_ratio * diag:
+                trk.corner_filter.reset()
+                trk.bbox_filter.reset()
+                trk.hoop_pred_filter.reset()
 
             trk.corners_xy = trk.corner_filter.update(meas_corners, now, scale=diag)
             trk.bbox_xyxy = trk.bbox_filter.update(det.bbox_xyxy, now, scale=diag)

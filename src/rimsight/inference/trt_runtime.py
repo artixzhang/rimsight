@@ -411,7 +411,7 @@ def warn_if_engine_stale(
         f"  Reason : {status.reason}",
         "  Notice : Continuing with the existing .engine (auto-rebuild is disabled).",
         f"  Update : {c_cmd}rimsight export --format trt-native --target {target}{c_warn}",
-        f"           (Jetson/uv: {c_cmd}uv run --frozen --extra zed50 rimsight export --format trt-native --target {target}{c_warn})",
+        f"           (Jetson/uv: {c_cmd}uv run --frozen --extra zed-sdk-5-0 rimsight export --format trt-native --target {target}{c_warn})",
         f"{'=' * 76}{c_reset}",
     ]
     print("\n".join(lines), file=out, flush=True)

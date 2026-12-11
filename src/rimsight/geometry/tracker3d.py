@@ -14,20 +14,22 @@ from .pnp import Marker3D, RigidBody3D
 
 
 class RigidBody3DTracker:
-    """Smooths 6-DoF rigid body 3D position (One-Euro) and orientation (SLERP) with jump gating."""
+    """Smooths 6-DoF rigid body 3D position (One-Euro) and orientation (adaptive SLERP) with jump gating."""
 
     def __init__(
         self,
         *,
         enabled: bool = True,
-        min_cutoff: float = 1.0,
-        beta: float = 2.5,
-        rot_alpha: float = 0.28,
+        min_cutoff: float = 3.0,
+        beta: float = 12.0,
+        d_cutoff: float = 4.0,
+        rot_alpha: float = 0.40,
         max_jump_m: float = 0.85,
     ) -> None:
         self.enabled = bool(enabled)
         self.min_cutoff = float(min_cutoff)
         self.beta = float(beta)
+        self.d_cutoff = float(d_cutoff)
         self.rot_alpha = float(rot_alpha)
         self.max_jump_m = float(max_jump_m)
         self._filters: dict[int, tuple[OneEuroFilter, np.ndarray, np.ndarray]] = {}
@@ -48,7 +50,7 @@ class RigidBody3DTracker:
                 continue
             active_ids.add(rb.id)
             if rb.id not in self._filters:
-                f = OneEuroFilter(self.min_cutoff, self.beta, d_cutoff=1.0)
+                f = OneEuroFilter(self.min_cutoff, self.beta, d_cutoff=self.d_cutoff)
                 p = f.update(rb.position_m, now, scale=1.0)
                 q = rb.orientation_wxyz.copy()
                 self._filters[rb.id] = (f, p, q)
@@ -66,7 +68,11 @@ class RigidBody3DTracker:
                 q = rb.orientation_wxyz.copy()
             else:
                 p = f.update(rb.position_m, now, scale=1.0)
-                q = _quat_slerp_wxyz(prev_q, rb.orientation_wxyz, self.rot_alpha)
+                # Adaptive SLERP: smooth small stationary jitter (<1.5 deg), track fast pan without lag
+                dot = min(1.0, abs(float(np.dot(prev_q, rb.orientation_wxyz))))
+                ang_deg = math.degrees(2.0 * math.acos(dot))
+                eff_alpha = float(np.clip(self.rot_alpha + 0.14 * max(0.0, ang_deg - 1.0), self.rot_alpha, 0.92))
+                q = _quat_slerp_wxyz(prev_q, rb.orientation_wxyz, eff_alpha)
 
             self._filters[rb.id] = (f, p, q)
             rb.position_m = p

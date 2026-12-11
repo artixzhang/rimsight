@@ -40,16 +40,16 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync
 
 # Linux x86_64 / JetPack 6（ZED SDK 5.5.x）
-uv sync --extra zed
+uv sync --extra zed-sdk-5-5
 
 # Jetson Orin / JetPack 5.1.1（ZED SDK 5.0.x）
-uv sync --extra zed50
+uv sync --extra zed-sdk-5-0
 ```
 
 激活 `.venv` 后可直接运行 `rimsight` 命令；使用 `uv run` 时在 ZED 主机上附带对应 extra：
 
 ```bash
-uv run --frozen --extra zed50 rimsight server --backend zed
+uv run --frozen --extra zed-sdk-5-0 rimsight server --backend zed
 ```
 
 ---

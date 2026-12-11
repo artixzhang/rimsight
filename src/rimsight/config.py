@@ -99,7 +99,7 @@ class TrackingConfig:
     hoop_smooth_enabled: bool = True
     hoop_3d_smooth_enabled: bool = True
     hoop_min_hits: int = 2
-    hoop_max_missed: int = 5
+    hoop_max_missed: int = 2
     ball_kalman_enabled: bool = True
     ball_3d_kalman_enabled: bool = True
     ball_min_hits: int = 1

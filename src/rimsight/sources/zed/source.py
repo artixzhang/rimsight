@@ -36,8 +36,8 @@ def _import_pyzed() -> Any:
         raise RuntimeError(
             "ZED SDK Python API ('pyzed') is not installed in the current environment.\n"
             "Install the extra matching your local /usr/local/zed SDK version:\n"
-            "  - ZED SDK 5.5.x : uv sync --extra zed    && uv run --frozen --extra zed rimsight server --backend zed\n"
-            "  - ZED SDK 5.0.x : uv sync --extra zed50  && uv run --frozen --extra zed50 rimsight server --backend zed\n"
+            "  - ZED SDK 5.5.x : uv sync --extra zed-sdk-5-5  && uv run --frozen --extra zed-sdk-5-5 rimsight server --backend zed\n"
+            "  - ZED SDK 5.0.x : uv sync --extra zed-sdk-5-0  && uv run --frozen --extra zed-sdk-5-0 rimsight server --backend zed\n"
             "Or switch camera.backend to 'opencv' or 'replay' in configs/rimsight.yaml."
         ) from exc
     except ImportError as exc:
@@ -46,8 +46,8 @@ def _import_pyzed() -> Any:
             "This almost always means the installed 'pyzed' wheel does not match your local /usr/local/zed SDK version.\n"
             "Check your SDK version with: grep ZED_SDK_ /usr/local/zed/include/sl/Camera.hpp\n"
             "Then sync the matching extra:\n"
-            "  - ZED SDK 5.5.x : uv sync --extra zed\n"
-            "  - ZED SDK 5.0.x : uv sync --extra zed50"
+            "  - ZED SDK 5.5.x : uv sync --extra zed-sdk-5-5\n"
+            "  - ZED SDK 5.0.x : uv sync --extra zed-sdk-5-0"
         ) from exc
     return sl
 
