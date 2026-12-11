@@ -192,7 +192,7 @@ def main() -> None:
         if restart_requested.is_set():
             print("[rimsight-server] restarting cleanly with updated camera profile...", flush=True)
             time.sleep(0.25)
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+            os.execv(sys.executable, [sys.executable, "-m", "rimsight.cli.main", "server", *sys.argv[1:]])
         print("[rimsight-server] stopped cleanly.")
 
 

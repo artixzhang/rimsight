@@ -1,9 +1,9 @@
 # Stereolabs ZED 2i standalone hardware & depth profile.
 # Automatically loaded when camera.backend is 'zed' (or via camera.settings_file).
 
-resolution: VGA
-fps: 100
-depth_mode: NEURAL
+resolution: HD720
+fps: 60
+depth_mode: NONE
 depth_precision: FP16
 depth_min_m: 0.2
 depth_max_m: 15.0
