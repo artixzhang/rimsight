@@ -16,6 +16,20 @@
         </div>
         <div class="pill-group">
           <span class="metric-pill" id="fps-pill">--.- FPS</span>
+          <div class="latency-pill" id="lat-pill">
+            <span class="lat-total" id="lat-total">--.- ms</span>
+            <span class="lat-tag" id="lat-tag">SW</span>
+            <span class="lat-parts" id="lat-parts">--</span>
+            <div class="lat-popover" id="lat-popover">
+              <div class="lat-pop-head">
+                <span class="lat-pop-title">Pipeline Latency Breakdown</span>
+                <span class="lat-pop-mode" id="lat-pop-mode">Software</span>
+              </div>
+              <div class="lat-bar" id="lat-bar"></div>
+              <div class="lat-rows" id="lat-rows"></div>
+              <div class="lat-pop-note" id="lat-pop-note"></div>
+            </div>
+          </div>
           <span class="metric-pill subtle" id="solver-pill">--</span>
           <span class="metric-pill subtle" id="cam-pill">Connecting...</span>
         </div>
@@ -262,6 +276,47 @@
           <!-- Tab 3: Network & Recordings -->
           <div class="tab-panel" id="tab-network">
             <div class="ep-list" id="endpoints-list"></div>
+
+            <div class="divider"></div>
+            <div class="card-head" style="margin-bottom:8px;">
+              <span class="card-title">Broadcast Filter (ZMQ / UDP)</span>
+            </div>
+            <div class="toggle-list" style="margin-bottom:8px;">
+              <label class="toggle-item">
+                <span>Single-Target Only</span>
+                <input type="checkbox" id="sw-single-target" class="switch" />
+              </label>
+            </div>
+            <div class="field-row">
+              <label>Selection Logic</label>
+              <select id="cfg-select-mode" class="input">
+                <option value="continuity_conf">Continuity + Confidence (Anti-Jump)</option>
+                <option value="confidence">Highest Confidence Only</option>
+              </select>
+            </div>
+            <div class="field-grid-2">
+              <div class="field-row">
+                <label>Basket Jump (m)</label>
+                <input type="number" step="0.05" min="0.05" id="net-basket-jump" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Ball Jump (m)</label>
+                <input type="number" step="0.10" min="0.10" id="net-ball-jump" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Confirm Frames</label>
+                <input type="number" step="1" min="1" max="30" id="net-jump-confirm" class="input mono" />
+              </div>
+              <div class="field-row">
+                <label>Lock Timeout (s)</label>
+                <input type="number" step="0.1" min="0.1" id="net-lock-timeout" class="input mono" />
+              </div>
+            </div>
+            <div class="actions-row" style="margin-top:8px;">
+              <button class="btn btn-ghost" id="btn-apply-network">Apply Filter</button>
+              <button class="btn btn-primary" id="btn-save-yaml-3">Save YAML</button>
+            </div>
+
             <div class="divider"></div>
             <div class="card-head" style="margin-bottom:8px;">
               <span class="card-title">Recent Sessions</span>

@@ -124,6 +124,9 @@ class RGBDFrame:
     right_bgr: np.ndarray | None = None  # (H, W, 3) uint8 rectified right-eye stereo image (optional)
     stereo_baseline_m: float | None = None  # Positive stereo baseline in meters (e.g. 0.12 for ZED 2i)
     gravity_opt: np.ndarray | None = None  # (3,) float64 unit gravity-down vector in optical frame (+X right, +Y down, +Z fwd)
+    hw_timestamp: bool = False  # True when timestamp_ns comes from hardware capture clock (e.g. ZED TIME_REFERENCE.IMAGE)
+    captured_mono_s: float = 0.0  # Host perf_counter() stamped right when provider.read() returns
+    capture_ms: float = 0.0  # Duration of provider.read() call in ms
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property

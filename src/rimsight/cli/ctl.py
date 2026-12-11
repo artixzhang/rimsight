@@ -1,4 +1,4 @@
-"""Remote control RPC CLI (`rimsight-ctl`) for querying status, recording, and hot-updating config."""
+"""Remote control RPC CLI (`rimsight ctl`) for querying status, recording, and hot-updating config."""
 
 from __future__ import annotations
 

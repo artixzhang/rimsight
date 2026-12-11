@@ -3,9 +3,9 @@
 Supports zero-PyTorch-CUDA deployment on Unitree G1 (JetPack 5.1.1 / CUDA 11.4 / TensorRT 8.5)
 as well as TensorRT 10.x Linux CUDA PCs:
   1. Export portable ONNX (works on CPU/GPU):
-       rimsight-export --format onnx --target all
+       rimsight export --format onnx --target all
   2. Compile host-native TensorRT FP16 engines + C-ABI runtime shim on target Jetson/PC:
-       rimsight-export --from-onnx --target all
+       rimsight export --from-onnx --target all
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from ..inference.trt_runtime import (
     compile_onnx_to_engine,
     discover_trt_toolchain,
     is_native_trt_available,
+    write_engine_metadata,
 )
 from ..perception.ball import resolve_default_ball_weights
 from ..perception.hoop import describe_device, resolve_default_weights, select_device
@@ -136,19 +137,30 @@ def main() -> None:
                 "Host TensorRT/CUDA C++ toolchain is incomplete for native TensorRT build.\n"
                 f"Detected: { {k: str(v) for k, v in tc.items()} }\n"
                 "On Jetson Orin / JetPack 5: sudo apt-get install tensorrt libnvinfer-dev\n"
-                "Or export portable ONNX here with: rimsight-export --format onnx --target all"
+                "Or export portable ONNX here with: rimsight export --format onnx --target all"
             )
         so_path = build_trt_library()
         print(f"[rimsight-export] Native TensorRT C-ABI shim ready -> {so_path}")
         for pt in targets:
             onnx_path = pt if pt.suffix.lower() == ".onnx" else pt.with_suffix(".onnx")
+            meta_pt: Path | None = pt if pt.suffix.lower() == ".pt" else None
             if not args.from_onnx or not onnx_path.exists():
                 onnx_path = export_to_onnx(pt, imgsz=args.imgsz, opset=args.opset)
+            elif meta_pt is not None and meta_pt.exists():
+                if meta_pt.stat().st_mtime > onnx_path.stat().st_mtime + 1.0:
+                    print(
+                        f"[rimsight-export][WARNING] {onnx_path.name} is older than {meta_pt.name}! "
+                        "Run without --from-onnx to re-export ONNX from the updated .pt weights."
+                    )
+                    # Do not stamp the newer .pt hash onto an engine built from an older .onnx
+                    meta_pt = None
             eng_path = compile_onnx_to_engine(
                 onnx_path,
                 onnx_path.with_suffix(".engine"),
                 fp16=not args.fp32,
                 workspace_mb=args.workspace_mb,
+                pt_path=meta_pt,
+                imgsz=args.imgsz,
             )
             produced.append(eng_path)
     else:
@@ -168,7 +180,14 @@ def main() -> None:
                 device=device,
                 workspace=max(1, args.workspace_mb // 1024),
             )
-            produced.append(Path(str(out)))
+            out_path = Path(str(out))
+            write_engine_metadata(
+                out_path,
+                pt_path=pt if pt.suffix.lower() == ".pt" else None,
+                imgsz=args.imgsz,
+                fp16=not args.fp32,
+            )
+            produced.append(out_path)
 
     print("\n[rimsight-export] Done! Generated deployment artifacts:")
     for p in produced:

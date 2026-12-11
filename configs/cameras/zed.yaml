@@ -1,31 +1,27 @@
 # Stereolabs ZED 2i standalone hardware & depth profile.
-# Automatically loaded when `camera.backend: zed` (or override via `camera.settings_file` in configs/rimsight.yaml).
-# Editable manually or via the Web UI "ZED 2i" tab -> "Save ZED YAML".
+# Automatically loaded when camera.backend is 'zed' (or via camera.settings_file).
 
-# --- Capture & Depth Initialisation (Apply & Reopen) ---
-resolution: HD720                 # VGA (672x376) | HD720 (1280x720) | HD1080 (1920x1080) | HD2K (2208x1242)
-fps: 60                           # HD2K: 15 | HD1080: 15,30 | HD720: 15,30,60 | VGA: 15,30,60,100
-depth_mode: NEURAL                # NEURAL_LIGHT | NEURAL | NEURAL_PLUS
-depth_precision: FP16             # FP16 | INT8
-depth_min_m: 0.20                 # Minimum sensing distance (m)
-depth_max_m: 15.0                 # Maximum sensing distance (m)
-depth_stabilization: 30           # Temporal depth stabilization (0..100 %)
-
-# --- Depth Runtime (Live, zero reopen) ---
-confidence_threshold: 100         # 1..100 (higher keeps more pixels; 100 = keep all)
-texture_confidence_threshold: 100 # 1..100
-remove_saturated_areas: false     # false avoids black holes on bright/glossy areas
-enable_fill_mode: false           # true fills occlusions (best left false for metric 3D solving)
-
-# --- Camera Image / ISP (Live, zero reopen) ---
-brightness: 4                     # 0..8
-contrast: 4                       # 0..8
-hue: 0                            # 0..11
-saturation: 4                     # 0..8
-sharpness: 4                      # 0..8
-gamma: 8                          # 1..9
-aec_agc: true                     # Auto Exposure & Gain
-exposure: 50                      # 0..100 (effective when aec_agc=false)
-gain: 50                          # 0..100 (effective when aec_agc=false)
-whitebalance_auto: true           # Auto White Balance
-whitebalance_temperature: 4600    # 2800..6500 K (effective when whitebalance_auto=false)
+resolution: VGA
+fps: 100
+depth_mode: NEURAL
+depth_precision: FP16
+depth_min_m: 0.2
+depth_max_m: 15.0
+depth_stabilization: 30
+capture_right: true
+imu_enabled: true
+confidence_threshold: 100
+texture_confidence_threshold: 100
+remove_saturated_areas: false
+enable_fill_mode: false
+brightness: 4
+contrast: 4
+hue: 0
+saturation: 4
+sharpness: 4
+gamma: 8
+aec_agc: true
+exposure: 50
+gain: 50
+whitebalance_auto: true
+whitebalance_temperature: 4600

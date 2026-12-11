@@ -60,7 +60,7 @@ def _maybe_prefer_engine(pt_path: Path, *, explicit_weights: bool, device: str) 
             return engine_cand
         raise FileNotFoundError(
             f"TensorRT requested (--device {device}) but compiled engine not found: {engine_cand}\n"
-            "Build it on this device with: rimsight-export --from-onnx --target all"
+            "Build it on this device with: rimsight export --format trt-native --target all"
         )
     if req == "auto" and not explicit_weights and engine_cand.exists():
         from ..inference.trt_runtime import is_native_trt_available
@@ -293,7 +293,10 @@ class HoopDetector:
         if self.weights_path.suffix.lower() == ".engine":
             from ..inference.trt_runtime import TensorRTRunner
 
-            self._trt_runner = TensorRTRunner(self.weights_path)
+            src_pt = resolved if resolved.suffix.lower() == ".pt" else None
+            self._trt_runner = TensorRTRunner(
+                self.weights_path, pt_path=src_pt, target_hint="hoop"
+            )
             self.device = "tensorrt"
         else:
             self.device = select_device(device)

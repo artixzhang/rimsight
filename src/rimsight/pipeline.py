@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,7 @@ class SceneFrame:
     balls_2d: list[BallDetection] = field(default_factory=list)
     rigid_bodies: list[RigidBody3D] = field(default_factory=list)
     markers: list[Marker3D] = field(default_factory=list)
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
     def to_mocap_payload(
         self,
@@ -341,6 +343,7 @@ class Scene3DPipeline:
 
         # Share single NEON letterbox preprocessing when both models use native TRT with identical input shape,
         # and run sequentially so each model owns 100% of Orin's L2 cache without thrashing against ZED GPU depth.
+        pre_ms = 0.0
         shared_trt_blob: tuple[np.ndarray, float, tuple[int, int]] | None = None
         if (
             run_hoop
@@ -351,9 +354,13 @@ class Scene3DPipeline:
         ):
             from .inference.yolo_post import letterbox_bgr
 
+            t_pre0 = time.perf_counter()
             shared_trt_blob = letterbox_bgr(frame, new_shape=self.hoop_detector._trt_runner.input_hw)
+            pre_ms = (time.perf_counter() - t_pre0) * 1000.0
 
+        hoop_ms = 0.0
         if run_hoop:
+            t_h0 = time.perf_counter()
             raw_hoops = self.hoop_detector.detect(  # type: ignore[union-attr]
                 frame,
                 conf=self.cfg.detection.hoop_conf,
@@ -365,11 +372,14 @@ class Scene3DPipeline:
                 if self.cfg.tracking.hoop_smooth_enabled
                 else raw_hoops
             )
+            hoop_ms = (time.perf_counter() - t_h0) * 1000.0
             self._last_hoops_2d = hoops_2d
         elif self.cfg.detection.mode in ("both", "hoop"):
             hoops_2d = self._last_hoops_2d
 
+        ball_ms = 0.0
         if run_ball:
+            t_b0 = time.perf_counter()
             raw_balls = self.ball_detector.detect(  # type: ignore[union-attr]
                 frame,
                 conf=self.cfg.detection.ball_conf,
@@ -379,8 +389,10 @@ class Scene3DPipeline:
             balls_2d = self.ball_tracker.update(
                 raw_balls, frame_shape=frame.shape[:2], timestamp=t
             )
+            ball_ms = (time.perf_counter() - t_b0) * 1000.0
 
         # 2. 3D solving (Stereo-PnP / Gravity-PnP / Depth / Hybrid)
+        t_3d0 = time.perf_counter()
         rigid_bodies: list[RigidBody3D] = []
         markers: list[Marker3D] = []
         depth_for_solver = rgbd.depth_m if self.cfg.solver.depth_enabled else None
@@ -443,6 +455,7 @@ class Scene3DPipeline:
         # 3. 3D temporal filtering
         rigid_bodies = self.rb_tracker.update(rigid_bodies, timestamp=t)
         markers = self.ball_3d_tracker.update(markers, timestamp=t)
+        solve_3d_ms = (time.perf_counter() - t_3d0) * 1000.0
 
         effective_mode = (
             rigid_bodies[0].solver_used
@@ -464,4 +477,10 @@ class Scene3DPipeline:
             balls_2d=balls_2d,
             rigid_bodies=rigid_bodies,
             markers=markers,
+            timings_ms={
+                "pre": pre_ms,
+                "hoop": hoop_ms,
+                "ball": ball_ms,
+                "solve_3d": solve_3d_ms,
+            },
         )

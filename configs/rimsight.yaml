@@ -80,6 +80,12 @@ network:
   web_enabled: true           # Phase 5 局域网 Web 可视化与配置服务
   web_host: "0.0.0.0"
   web_port: 8080
+  broadcast_single_target: true       # true: ZMQ/UDP 仅广播筛选后的唯一篮筐和唯一篮球; false: 广播画面中全部目标
+  target_select_mode: continuity_conf # continuity_conf (连续性防跳变+置信度) | confidence (仅最高置信度)
+  basket_max_jump_m: 0.80             # 篮筐防跳变门限 (m)，单帧突跳超过该距离需连续确认才切换
+  ball_max_jump_m: 1.50               # 篮球防跳变门限 (m)，兼顾高速飞行球与防误检跳变
+  jump_confirm_frames: 4              # 突跳候选连续出现多少帧后确认切换为新目标
+  target_lock_timeout_s: 1.0          # 锁定目标消失超过该秒数后解锁，立即接受新目标
 
 recording:
   output_dir: recordings      # 录制数据保存根目录

@@ -270,9 +270,14 @@ def create_web_app(service: RimSightService) -> FastAPI:
                 overlay = scene.to_web_overlay(
                     cur_seq, fps=float(st["fps"]), recording=st["recording"]
                 )
+                # Keep Telemetry cards synchronized with the broadcast-selected primary basket & ball
+                for k in ("basket", "basket_status", "ball", "ball_status"):
+                    if k in payload:
+                        overlay[k] = payload[k]
                 overlay["view"] = view
                 overlay["camera"] = st["camera"]
                 overlay["device"] = st["device"]
+                overlay["latency"] = st.get("latency")
                 overlay["frame_size"] = [int(img_to_send.shape[1]), int(img_to_send.shape[0])]
 
                 meta_bytes = json.dumps(overlay, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

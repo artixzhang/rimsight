@@ -158,7 +158,10 @@ class BallDetector:
         if self.weights_path.suffix.lower() == ".engine":
             from ..inference.trt_runtime import TensorRTRunner
 
-            self._trt_runner = TensorRTRunner(self.weights_path)
+            src_pt = resolved if resolved.suffix.lower() == ".pt" else None
+            self._trt_runner = TensorRTRunner(
+                self.weights_path, pt_path=src_pt, target_hint="ball"
+            )
             self.device = "tensorrt"
         else:
             self.device = select_device(device)

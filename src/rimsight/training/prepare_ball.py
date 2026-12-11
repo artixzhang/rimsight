@@ -154,13 +154,31 @@ def _is_interior_landscape_squashed(boxes: list[tuple[float, float, float, float
     return 0.52 <= ratio <= 0.78
 
 
+def _rotate_boxes_90(
+    boxes: list[tuple[float, float, float, float]], direction: str
+) -> list[tuple[float, float, float, float]]:
+    """Rotate normalized YOLO (xc, yc, bw, bh) boxes by 90 deg CW or CCW."""
+    out: list[tuple[float, float, float, float]] = []
+    for xc, yc, bw, bh in boxes:
+        if direction == "cw":
+            out.append((1.0 - yc, xc, bh, bw))
+        else:
+            out.append((yc, 1.0 - xc, bh, bw))
+    return out
+
+
 def prepare_ball_dataset(
     src_dir: Path,
     dst_dir: Path,
     *,
     bg_dir: Path | None = None,
     max_bg: int = 65,
-    hard_negatives: int = 45,
+    extra_neg_dirs: list[Path] | None = None,
+    max_extra_neg: int = 1200,
+    extra_pos_dirs: list[Path] | None = None,
+    extra_pos_repeat: int = 2,
+    extra_pos_rot90: bool = False,
+    hard_negatives: int = 25,
     seed: int = 42,
 ) -> None:
     if dst_dir.exists():
@@ -264,7 +282,64 @@ def prepare_ball_dataset(
             bg_im = cv2.imread(str(bg_p))
             if bg_im is None:
                 continue
-            save_entry("train", f"bg_coco_{idx:04d}", bg_im, [], dedup_hash=False)
+            save_entry("train", f"bg_coco_{idx:04d}", bg_im, [], dedup_hash=True)
+
+    # Add curated real-world hard-negative directories (e.g., mined COCO person/chair/orange/clock/sign scenes)
+    if extra_neg_dirs:
+        extra_added = 0
+        for d_idx, neg_dir in enumerate(extra_neg_dirs):
+            if not neg_dir.exists():
+                print(f"[rimsight-prepare-ball] Warning: missing extra neg dir {neg_dir}, skipping.")
+                continue
+            neg_imgs = sorted(
+                p for p in neg_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+            )
+            for idx, np_path in enumerate(neg_imgs):
+                if extra_added >= max(0, max_extra_neg):
+                    break
+                im = cv2.imread(str(np_path))
+                if im is None:
+                    continue
+                if save_entry("train", f"hardneg_real_{d_idx}_{idx:04d}_{np_path.stem[:16]}", im, [], dedup_hash=True):
+                    extra_added += 1
+
+    # Add manually annotated real-world positive datasets (e.g. robot end-effector occluded balls)
+    if extra_pos_dirs:
+        pos_added = 0
+        rep = max(1, int(extra_pos_repeat))
+        for d_idx, pos_dir in enumerate(extra_pos_dirs):
+            img_sub = pos_dir / "images" if (pos_dir / "images").is_dir() else pos_dir
+            lbl_sub = pos_dir / "labels" if (pos_dir / "labels").is_dir() else pos_dir
+            if not img_sub.exists():
+                print(f"[rimsight-prepare-ball] Warning: missing extra pos dir {pos_dir}, skipping.")
+                continue
+            pos_imgs = sorted(
+                p for p in img_sub.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+            )
+            for idx, im_p in enumerate(pos_imgs):
+                lbl_p = lbl_sub / f"{im_p.stem}.txt"
+                if not lbl_p.exists():
+                    continue
+                im = cv2.imread(str(im_p))
+                if im is None:
+                    continue
+                boxes = _parse_yolo_boxes(lbl_p.read_text(encoding="utf-8", errors="replace"), {0})
+                variants: list[tuple[str, np.ndarray, list[tuple[float, float, float, float]]]] = [
+                    ("orig", im, boxes)
+                ]
+                if extra_pos_rot90:
+                    variants.append(
+                        ("cw90", cv2.rotate(im, cv2.ROTATE_90_CLOCKWISE), _rotate_boxes_90(boxes, "cw"))
+                    )
+                    variants.append(
+                        ("ccw90", cv2.rotate(im, cv2.ROTATE_90_COUNTERCLOCKWISE), _rotate_boxes_90(boxes, "ccw"))
+                    )
+                for vtag, vim, vboxes in variants:
+                    for r_i in range(rep):
+                        stem = f"realpos_{d_idx}_{idx:04d}_{im_p.stem[:18]}_{vtag}_r{r_i}"
+                        if save_entry("train", stem, vim, vboxes, dedup_hash=False):
+                            pos_added += 1
+        print(f"[rimsight-prepare-ball] Added {pos_added} real-world domain positive samples to train.")
 
     # Add synthetic orange/round hard-negative distractors (safety helmets, lamps, smooth balls)
     for idx in range(max(0, hard_negatives)):
@@ -299,7 +374,28 @@ def main() -> None:
     parser.add_argument("--dst", type=Path, default=Path("datasets/ball_det"))
     parser.add_argument("--bg-dir", type=Path, default=Path("datasets/bg_train"))
     parser.add_argument("--max-bg", type=int, default=65)
-    parser.add_argument("--hard-negatives", type=int, default=45)
+    parser.add_argument(
+        "--extra-neg-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Additional directory of real-world non-basketball hard negatives (repeatable)",
+    )
+    parser.add_argument("--max-extra-neg", type=int, default=1200)
+    parser.add_argument(
+        "--extra-pos-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Additional labeled YOLO directory (images/ + labels/) of domain positives (repeatable)",
+    )
+    parser.add_argument("--extra-pos-repeat", type=int, default=2)
+    parser.add_argument(
+        "--extra-pos-rot90",
+        action="store_true",
+        help="Also add 90-deg CW & CCW rotated copies (great for converting portrait phone shots to landscape)",
+    )
+    parser.add_argument("--hard-negatives", type=int, default=25)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -308,6 +404,11 @@ def main() -> None:
         args.dst,
         bg_dir=args.bg_dir if args.bg_dir.exists() else None,
         max_bg=args.max_bg,
+        extra_neg_dirs=args.extra_neg_dir or None,
+        max_extra_neg=args.max_extra_neg,
+        extra_pos_dirs=args.extra_pos_dir or None,
+        extra_pos_repeat=args.extra_pos_repeat,
+        extra_pos_rot90=args.extra_pos_rot90,
         hard_negatives=args.hard_negatives,
         seed=args.seed,
     )

@@ -40,7 +40,12 @@ def main() -> None:
     parser.add_argument("--source", type=str, default=None, help="Camera source, ZED serial/SVO2, or replay path")
     parser.add_argument("--camera-name", type=str, default=None)
     parser.add_argument("--mode", type=str, choices=("both", "hoop", "ball"), default=None)
-    parser.add_argument("--solver-mode", type=str, choices=("auto", "pnp_only", "depth_only", "hybrid"), default=None)
+    parser.add_argument(
+        "--solver-mode",
+        type=str,
+        choices=("auto", "stereo_pnp", "pnp_only", "depth_only", "hybrid"),
+        default=None,
+    )
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument("--zmq-port", type=int, default=None, help="ZMQ PUB port (default from config: 5560)")
     parser.add_argument("--no-zmq", action="store_true", help="Disable ZMQ PUB publisher")
@@ -159,9 +164,13 @@ def main() -> None:
                 cur = service.get_status()
                 rec = cur["recording"]
                 rec_str = f"REC({rec['session']}:{rec['frames']}f)" if rec["active"] else "idle"
+                lat = cur.get("latency") or {}
+                lat_ms = float(lat.get("total_ms", cur.get("infer_ms", 0.0)))
+                lat_tag = "e2e" if lat.get("source") == "hw_image_ts" else "sw"
                 line = (
-                    f"[rimsight-server] FPS={cur['fps']:5.1f} "
-                    f"(cap={cur.get('cap_ms', 0.0):4.1f}ms inf={cur.get('infer_ms', 0.0):4.1f}ms) | "
+                    f"[rimsight-server] FPS={cur['fps']:5.1f} | "
+                    f"lat={lat_ms:5.1f}ms({lat_tag}) "
+                    f"[cap={cur.get('cap_ms', 0.0):4.1f} inf={cur.get('infer_ms', 0.0):4.1f}] | "
                     f"seq={cur['seq']:<6d} | basket={cur['basket_status']:<7s} | "
                     f"ball={cur['ball_status']:<7s} | {rec_str}"
                 )

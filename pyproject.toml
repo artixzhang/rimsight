@@ -62,17 +62,7 @@ pyzed = [
 ]
 
 [project.scripts]
-rimsight-annotate = "rimsight.training.annotator:main"
-rimsight-ctl = "rimsight.cli.ctl:main"
-rimsight-export = "rimsight.training.export_trt:main"
-rimsight-listen = "rimsight.cli.listen:main"
-rimsight-live = "rimsight.cli.live:main"
-rimsight-predict = "rimsight.cli.predict:main"
-rimsight-prepare-ball = "rimsight.training.prepare_ball:main"
-rimsight-prepare-hoop = "rimsight.training.prepare_hoop:main"
-rimsight-server = "rimsight.cli.server:main"
-rimsight-train-ball = "rimsight.training.train_ball:main"
-rimsight-train-hoop = "rimsight.training.train_hoop:main"
+rimsight = "rimsight.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rimsight"]
@@ -80,12 +70,18 @@ packages = ["src/rimsight"]
 [tool.hatch.build.targets.wheel.force-include]
 "weights/hoop-yolo26s-pose.pt" = "rimsight/assets/hoop-yolo26s-pose.pt"
 "weights/ball-yolo26n.pt" = "rimsight/assets/ball-yolo26n.pt"
+"docs/man/rimsight.1" = "rimsight/assets/rimsight.1"
+
+[tool.hatch.build.targets.wheel.shared-data]
+"docs/man/rimsight.1" = "share/man/man1/rimsight.1"
 
 [tool.hatch.build.targets.sdist]
 include = [
     "src/rimsight",
     "configs/rimsight.yaml",
     "configs/cameras/zed.yaml",
+    "docs/PROTOCOL.md",
+    "docs/man/rimsight.1",
     "weights/hoop-yolo26s-pose.pt",
     "weights/ball-yolo26n.pt",
     "README.md",

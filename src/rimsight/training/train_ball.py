@@ -24,7 +24,7 @@ def main() -> None:
         default="datasets/ball_det/data.yaml",
         help="Path to basketball detection data.yaml",
     )
-    parser.add_argument("--epochs", type=int, default=80, help="Number of training epochs")
+    parser.add_argument("--epochs", type=int, default=90, help="Number of training epochs")
     parser.add_argument("--imgsz", type=int, default=640, help="Input image size")
     parser.add_argument("--batch", type=int, default=32, help="Batch size")
     parser.add_argument(
@@ -34,7 +34,22 @@ def main() -> None:
         help="Training device: 'auto' (CUDA -> MPS -> CPU), '0', 'mps', or 'cpu'",
     )
     parser.add_argument("--lr0", type=float, default=1e-3, help="Initial learning rate")
-    parser.add_argument("--patience", type=int, default=20, help="Early stopping patience")
+    parser.add_argument("--patience", type=int, default=25, help="Early stopping patience")
+    parser.add_argument(
+        "--hsv-h",
+        type=float,
+        default=0.015,
+        help="Hue jitter fraction (tightened to 0.015 so orange balls don't drift into yellow/skin-tone)",
+    )
+    parser.add_argument(
+        "--hsv-s",
+        type=float,
+        default=0.52,
+        help="Saturation jitter fraction (0.52 preserves muted indoor/outdoor orange balls while curbing skin-tone FPs)",
+    )
+    parser.add_argument("--hsv-v", type=float, default=0.52, help="Value/brightness jitter fraction")
+    parser.add_argument("--scale", type=float, default=0.65, help="Random scale gain (0.65 preserves distant small balls)")
+    parser.add_argument("--close-mosaic", type=int, default=15, help="Disable mosaic for final N epochs")
     parser.add_argument("--project", type=str, default="runs/detect", help="Output project directory")
     parser.add_argument("--name", type=str, default="rimsight_ball_yolo26n", help="Run name")
     args = parser.parse_args()
@@ -61,14 +76,14 @@ def main() -> None:
         flipud=0.0,
         degrees=15.0,
         translate=0.15,
-        scale=0.60,
+        scale=args.scale,
         shear=2.0,
-        hsv_h=0.03,
-        hsv_s=0.65,
-        hsv_v=0.50,
+        hsv_h=args.hsv_h,
+        hsv_s=args.hsv_s,
+        hsv_v=args.hsv_v,
         erasing=0.15,
         mosaic=0.75,
-        close_mosaic=15,
+        close_mosaic=args.close_mosaic,
         project=str(Path(args.project).resolve()),
         name=args.name,
         exist_ok=True,

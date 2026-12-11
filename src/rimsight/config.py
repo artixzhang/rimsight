@@ -125,6 +125,12 @@ class NetworkConfig:
     web_enabled: bool = True
     web_host: str = "0.0.0.0"
     web_port: int = 8080
+    broadcast_single_target: bool = True  # Filter ZMQ/UDP payload to at most 1 basket and 1 ball
+    target_select_mode: str = "continuity_conf"  # "continuity_conf" (anti-jump + conf) | "confidence" (top conf only)
+    basket_max_jump_m: float = 0.80  # Max 3D step (m) accepted without jump confirmation for basket
+    ball_max_jump_m: float = 1.50  # Max 3D step (m) accepted without jump confirmation for ball
+    jump_confirm_frames: int = 4  # Consecutive frames required to confirm switching to a jumped target
+    target_lock_timeout_s: float = 1.0  # Seconds before releasing target lock when target disappears
 
 
 @dataclass

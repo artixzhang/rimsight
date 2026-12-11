@@ -1057,9 +1057,9 @@ def main() -> None:
     store = AnnotationStore(args.dir)
     app = create_app(store)
     lan_ip = _detect_lan_ip()
-    print(f"[rimsight-annotate] data dir : {store.data_dir} ({len(store.records)} frames)")
-    print(f"[rimsight-annotate] local    : http://127.0.0.1:{args.port}")
-    print(f"[rimsight-annotate] lan      : http://{lan_ip}:{args.port}")
+    print(f"[rimsight-annotate-hoop] data dir : {store.data_dir} ({len(store.records)} frames)")
+    print(f"[rimsight-annotate-hoop] local    : http://127.0.0.1:{args.port}")
+    print(f"[rimsight-annotate-hoop] lan      : http://{lan_ip}:{args.port}")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 

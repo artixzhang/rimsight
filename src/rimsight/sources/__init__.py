@@ -16,8 +16,8 @@ from .discovery import (
     rank_cameras,
     resolve_camera_source,
 )
-from .opencv_source import OpenCVSource
-from .replay_source import ReplaySource
+from .opencv import OpenCVSource
+from .replay import ReplaySource
 from .zed import ZedSettingsConfig, ZedSource
 
 

@@ -11,10 +11,14 @@ runs/
 recordings/
 snapshots/
 
-# Base pretrained weights & device-specific compiled engines/ONNX (rebuild per target GPU)
-# Note: fine-tuned weights/hoop-yolo26s-pose.pt and weights/ball-yolo26n.pt ARE tracked.
+# Base pretrained weights, archived backups & device-specific compiled engines/ONNX (rebuild per target GPU)
+# Note: active fine-tuned weights/hoop-yolo26s-pose.pt and weights/ball-yolo26n.pt ARE tracked.
+yolo26*.pt
 weights/yolo26*.pt
+weights/archive/
+weights/pretrained/
 weights/*.engine
+weights/*.engine.meta.json
 weights/*.onnx
 
 # Python & uv artifacts

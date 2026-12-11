@@ -1,6 +1,6 @@
 # RimSight 网络数据协议与跨项目调用接口规范 (`schema_version: 1`)
 
-本文档定义 `rimsight-server` 对外广播的 3D 视觉定位数据协议、远程控制 RPC 接口及离线录制文件格式，供下游机器人控制项目（如 `RoboJuDo`、ROS2 节点、C++ 控制器、MATLAB/Python 分析脚本）直接集成。
+本文档定义 `rimsight server` 对外广播的 3D 视觉定位数据协议、远程控制 RPC 接口及离线录制文件格式，供下游机器人控制项目（如 `RoboJuDo`、ROS2 节点、C++ 控制器、MATLAB/Python 分析脚本）直接集成。
 
 ---
 
@@ -135,7 +135,7 @@
 | `save_config` | `{"cmd": "save_config"}`（可选 `"path": "..."`） | `{"ok": true, "path": "configs/rimsight.yaml"}` |
 | `reset_trackers` | `{"cmd": "reset_trackers"}` | `{"ok": true}` |
 
-> 内置命令行工具：`rimsight-ctl --address tcp://<host>:5561 status`、`rimsight-ctl record start --tag test --rgbd`、`rimsight-ctl record stop`、`rimsight-ctl config set physical.rim_height_from_bottom_m=0.12`。
+> 内置命令行工具：`rimsight ctl --address tcp://<host>:5561 status`、`rimsight ctl record start --tag test --rgbd`、`rimsight ctl record stop`、`rimsight ctl config set physical.rim_height_from_bottom_m=0.12`。
 
 ---
 

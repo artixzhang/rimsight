@@ -100,7 +100,7 @@ class OpenCVSource(CameraProvider):
                 hint = (
                     "\nmacOS tip: Ensure Camera permission is enabled for Terminal / iTerm / IDE in "
                     "System Settings -> Privacy & Security -> Camera.\n"
-                    "Run `uv run rimsight-live --list-cameras` to inspect available devices."
+                    "Run `rimsight live --list-cameras` to inspect available devices."
                 )
             raise RuntimeError(f"Failed to open video source '{self.label}'.{hint}")
 

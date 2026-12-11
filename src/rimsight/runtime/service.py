@@ -18,6 +18,7 @@ from ..pipeline import Scene3DPipeline, SceneFrame
 from ..sources import CameraProvider, RGBDFrame, create_camera_source
 from .publishers import PublisherHub
 from .recorder import AsyncRecorder
+from .target_selector import BroadcastTargetSelector
 
 
 class RimSightService:
@@ -42,6 +43,7 @@ class RimSightService:
         self.pipeline: Scene3DPipeline | None = pipeline
         self.publishers = PublisherHub(cfg.network)
         self.recorder = AsyncRecorder(cfg.recording)
+        self.target_selector = BroadcastTargetSelector()
         self._on_frame = on_frame
         self._on_restart_requested = on_restart_requested
         self.replay_loop = bool(replay_loop)
@@ -65,6 +67,15 @@ class RimSightService:
         self._smooth_fps: float = 0.0
         self._smooth_cap_ms: float = 0.0
         self._smooth_infer_ms: float = 0.0
+        self._smooth_lat_source: str = "software"
+        self._smooth_lat_total_ms: float = 0.0
+        self._smooth_lat_cam_ms: float | None = None
+        self._smooth_lat_queue_ms: float = 0.0
+        self._smooth_lat_pre_ms: float = 0.0
+        self._smooth_lat_hoop_ms: float = 0.0
+        self._smooth_lat_ball_ms: float = 0.0
+        self._smooth_lat_3d_ms: float = 0.0
+        self._smooth_lat_pub_ms: float = 0.0
         self._started_at: float = 0.0
 
         self._capture_thread: threading.Thread | None = None
@@ -84,7 +95,19 @@ class RimSightService:
         self._latest_rgbd = None
         self._seq = 0
         self._smooth_fps = 0.0
+        self._smooth_cap_ms = 0.0
+        self._smooth_infer_ms = 0.0
+        self._smooth_lat_source = "software"
+        self._smooth_lat_total_ms = 0.0
+        self._smooth_lat_cam_ms = None
+        self._smooth_lat_queue_ms = 0.0
+        self._smooth_lat_pre_ms = 0.0
+        self._smooth_lat_hoop_ms = 0.0
+        self._smooth_lat_ball_ms = 0.0
+        self._smooth_lat_3d_ms = 0.0
+        self._smooth_lat_pub_ms = 0.0
         self._started_at = time.time()
+        self.target_selector.reset()
 
         if self.pipeline is None:
             self.pipeline = Scene3DPipeline(self.cfg)
@@ -161,6 +184,19 @@ class RimSightService:
             fps = self._smooth_fps
             cap_ms = self._smooth_cap_ms
             infer_ms = self._smooth_infer_ms
+            latency = {
+                "total_ms": round(self._smooth_lat_total_ms, 1),
+                "source": self._smooth_lat_source,
+                "cam_ms": round(self._smooth_lat_cam_ms, 1) if self._smooth_lat_cam_ms is not None else None,
+                "queue_ms": round(self._smooth_lat_queue_ms, 1),
+                "pre_ms": round(self._smooth_lat_pre_ms, 1),
+                "hoop_ms": round(self._smooth_lat_hoop_ms, 1),
+                "ball_ms": round(self._smooth_lat_ball_ms, 1),
+                "solve_3d_ms": round(self._smooth_lat_3d_ms, 1),
+                "infer_ms": round(infer_ms, 1),
+                "pub_ms": round(self._smooth_lat_pub_ms, 1),
+                "cap_ms": round(cap_ms, 1),
+            }
             latest = self._latest_payload
         with self._cfg_lock:
             mode = self.cfg.detection.mode
@@ -172,6 +208,7 @@ class RimSightService:
             "fps": round(fps, 2),
             "cap_ms": round(cap_ms, 1),
             "infer_ms": round(infer_ms, 1),
+            "latency": latency,
             "seq": int(seq),
             "camera": self.provider.label if self.provider is not None else None,
             "device": describe_device(self.pipeline.active_device) if self.pipeline is not None else None,
@@ -270,9 +307,10 @@ class RimSightService:
         if cmd == "save_config":
             return self.save_current_config(req.get("path"))
         if cmd == "reset_trackers":
-            if self.pipeline is not None:
-                with self._cfg_lock:
+            with self._cfg_lock:
+                if self.pipeline is not None:
                     self.pipeline.reset_trackers()
+                self.target_selector.reset()
             return {"ok": True}
         if cmd == "get_camera_settings":
             return self.get_camera_settings()
@@ -449,6 +487,7 @@ class RimSightService:
                     return
                 if self.pipeline is not None:
                     self.pipeline.reset_trackers()
+                self.target_selector.reset()
             with self._mailbox_cond:
                 self._latest_rgbd = None
                 self._capture_eof = False
@@ -480,6 +519,7 @@ class RimSightService:
                 self._external_provider = None
                 if self.pipeline is not None:
                     self.pipeline.reset_trackers()
+                self.target_selector.reset()
             with self._mailbox_cond:
                 self._latest_rgbd = None
                 self._capture_eof = False
@@ -528,7 +568,8 @@ class RimSightService:
 
                 tc0 = time.perf_counter()
                 frame = provider.read()
-                cap_ms = (time.perf_counter() - tc0) * 1000.0
+                tc1 = time.perf_counter()
+                cap_ms = (tc1 - tc0) * 1000.0
                 if frame is None:
                     if provider.is_live:
                         time.sleep(0.002)
@@ -542,6 +583,8 @@ class RimSightService:
                         break
                     continue
 
+                frame.captured_mono_s = tc1
+                frame.capture_ms = cap_ms
                 with self._state_lock:
                     self._smooth_cap_ms = (
                         cap_ms if self._smooth_cap_ms == 0.0 else 0.85 * self._smooth_cap_ms + 0.15 * cap_ms
@@ -575,13 +618,40 @@ class RimSightService:
                 continue
 
             t0 = time.perf_counter()
+            queue_ms = (
+                max(0.0, (t0 - rgbd.captured_mono_s) * 1000.0) if rgbd.captured_mono_s > 0.0 else 0.0
+            )
             with self._cfg_lock:
                 scene = self.pipeline.process(rgbd, timestamp_mono=t0)
-            infer_ms = (time.perf_counter() - t0) * 1000.0
+            t1 = time.perf_counter()
+            infer_ms = (t1 - t0) * 1000.0
 
             rec_compact = self.recorder.compact_status()
-            payload = scene.to_mocap_payload(self._seq, recording=rec_compact)
+            raw_payload = scene.to_mocap_payload(self._seq, recording=rec_compact)
+            with self._cfg_lock:
+                payload = self.target_selector.filter_payload(
+                    raw_payload, self.cfg.network, now_s=t1
+                )
             self.publishers.publish(payload)
+            t2 = time.perf_counter()
+            pub_ms = (t2 - t1) * 1000.0
+
+            sw_total_ms = queue_ms + infer_ms + pub_ms
+            lat_source = "software"
+            cam_ms: float | None = None
+            total_ms = sw_total_ms
+            if rgbd.hw_timestamp and rgbd.timestamp_ns > 0:
+                hw_e2e_ms = (time.time_ns() - rgbd.timestamp_ns) * 1e-6
+                if 0.5 <= hw_e2e_ms <= 2000.0:
+                    lat_source = "hw_image_ts"
+                    total_ms = hw_e2e_ms
+                    cam_ms = max(0.0, hw_e2e_ms - sw_total_ms)
+
+            st_tm = scene.timings_ms
+            pre_ms = float(st_tm.get("pre", 0.0))
+            hoop_ms = float(st_tm.get("hoop", 0.0))
+            ball_ms = float(st_tm.get("ball", 0.0))
+            solve_3d_ms = float(st_tm.get("solve_3d", 0.0))
 
             if self.recorder.active:
                 rec_color = None
@@ -608,11 +678,26 @@ class RimSightService:
             last_t = now
             inst_fps = 1.0 / dt
             with self._state_lock:
+                ema = lambda prev, cur: cur if prev == 0.0 else 0.85 * prev + 0.15 * cur
                 self._seq += 1
-                self._smooth_fps = inst_fps if self._smooth_fps == 0.0 else 0.85 * self._smooth_fps + 0.15 * inst_fps
-                self._smooth_infer_ms = (
-                    infer_ms if self._smooth_infer_ms == 0.0 else 0.85 * self._smooth_infer_ms + 0.15 * infer_ms
-                )
+                self._smooth_fps = ema(self._smooth_fps, inst_fps)
+                self._smooth_infer_ms = ema(self._smooth_infer_ms, infer_ms)
+                self._smooth_lat_source = lat_source
+                self._smooth_lat_total_ms = ema(self._smooth_lat_total_ms, total_ms)
+                if cam_ms is not None:
+                    self._smooth_lat_cam_ms = (
+                        cam_ms
+                        if self._smooth_lat_cam_ms is None
+                        else 0.85 * self._smooth_lat_cam_ms + 0.15 * cam_ms
+                    )
+                else:
+                    self._smooth_lat_cam_ms = None
+                self._smooth_lat_queue_ms = ema(self._smooth_lat_queue_ms, queue_ms)
+                self._smooth_lat_pre_ms = ema(self._smooth_lat_pre_ms, pre_ms)
+                self._smooth_lat_hoop_ms = ema(self._smooth_lat_hoop_ms, hoop_ms)
+                self._smooth_lat_ball_ms = ema(self._smooth_lat_ball_ms, ball_ms)
+                self._smooth_lat_3d_ms = ema(self._smooth_lat_3d_ms, solve_3d_ms)
+                self._smooth_lat_pub_ms = ema(self._smooth_lat_pub_ms, pub_ms)
                 self._latest_scene = scene
                 self._latest_payload = payload
                 self._latest_color_bgr = rgbd.color_bgr

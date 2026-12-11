@@ -44,7 +44,7 @@ def main() -> None:
     parser.add_argument(
         "--solver-mode",
         type=str,
-        choices=("auto", "pnp_only", "depth_only", "hybrid"),
+        choices=("auto", "stereo_pnp", "pnp_only", "depth_only", "hybrid"),
         default=None,
         help="3D solver mode override (default from config: auto)",
     )

@@ -1,0 +1,142 @@
+.TH RIMSIGHT 1 "December 2026" "RimSight 0.7.0" "User Commands"
+.SH NAME
+rimsight \- 3D basketball backboard, hoop, and ball vision localization suite
+.SH SYNOPSIS
+.B rimsight
+.RI [ \-h | \-\-help ]
+.RI [ \-V | \-\-version ]
+.br
+.B rimsight
+.I command
+.RI [ options... ]
+.br
+.B rimsight
+.RB { annotate | prepare | train }
+.RB { hoop | ball }
+.RI [ options... ]
+.br
+.B rimsight man
+.RI [ command ]
+.SH DESCRIPTION
+.B RimSight
+is a real-time dual-target 3D perception and telemetry service for shooting robotics
+(Unitree G1 / Jetson Orin, Linux CUDA workstations, and macOS monocular development).
+It detects basketball backboards (6-DoF rigid body) and basketballs (3-DoF marker with
+occlusion circle completion), solves metric 3D poses in the camera's robot coordinate
+frame, broadcasts frames over ZeroMQ PUB and optional UDP, records synchronized
+sessions, and serves a LAN Web console.
+.SH COORDINATE SYSTEM
+All 3D outputs are expressed in the camera's
+.B robot_z_up
+frame:
+.TP
+.B +X
+Forward (along the camera viewing direction)
+.TP
+.B +Y
+Left
+.TP
+.B +Z
+Up
+.PP
+Positions are in meters (\fBm\fR); rigid-body orientations are unit quaternions in
+\fB[w, x, y, z]\fR order.
+.SH COMMANDS
+.SS Runtime & Deployment
+.TP
+.B rimsight server [options]
+Start the multi-threaded background service: camera capture, YOLO26 2D inference
+(PyTorch or native TensorRT FP16), 3D Stereo-PnP / IMU-gravity / Depth solving,
+broadcast single-target anti-jump filtering, ZMQ PUB (\fB:5560\fR), ZMQ REP control
+RPC (\fB:5561\fR), optional UDP broadcast (\fB:9000\fR), asynchronous session
+recording, and LAN Web UI (\fB:8080\fR).
+.TP
+.B rimsight live [options]
+Open a local OpenCV preview window for interactive debugging and camera discovery
+(\fB\-\-list\-cameras\fR).
+.TP
+.B rimsight ctl [options] <rpc-command>
+Send JSON RPC commands to a running \fBrimsight server\fR over ZMQ REP
+(\fBstatus\fR, \fBrecord-start\fR, \fBrecord-stop\fR, \fBpatch\fR, \fBsave-config\fR).
+.TP
+.B rimsight listen [options]
+Subscribe to a ZMQ PUB or UDP telemetry stream and display live 3D poses in the
+terminal.
+.TP
+.B rimsight predict [options]
+Run offline batch detection on images or directories and export annotated visuals and
+JSON results.
+.TP
+.B rimsight export [options]
+Export static FP32 ONNX models and compile host-native TensorRT FP16 \fB.engine\fR
+files plus the C-ABI runtime library (\fBlibtrt_runner.so\fR). Writes
+\fB<model>.engine.meta.json\fR so stale engines trigger a startup warning when
+\fB.pt\fR weights are updated.
+.SS Training & Data Pipeline
+.TP
+.B rimsight annotate {hoop|ball} [options]
+Launch an interactive web annotation interface for manual backboard 4-corner
+labeling (\fBhoop\fR) or full-circle basketball labeling with occlusion completion
+(\fBball\fR).
+.TP
+.B rimsight prepare {hoop|ball} [options]
+Fuse, deduplicate, and format multi-source datasets (including real-world hard
+negatives and manually annotated frames) for YOLO26 training.
+.TP
+.B rimsight train {hoop|ball} [options]
+Fine-tune YOLO26s-Pose (\fBhoop\fR) or YOLO26n (\fBball\fR) models using PyTorch /
+Ultralytics.
+.SS Documentation
+.TP
+.B rimsight man [command]
+Display this manual page (or detailed help for a specific subcommand).
+.SH CONFIGURATION
+.TP
+.I configs/rimsight.yaml
+Primary runtime configuration: camera selection, physical dimensions (backboard width,
+height, rim height, rim protrusion, rim radius, ball radius), 3D solver switches
+(Stereo-PnP, IMU gravity lock, depth), tracking filters, broadcast single-target
+anti-jump filter, network ports, and recording options.
+.TP
+.I configs/cameras/zed.yaml
+Standalone Stereolabs ZED 2i hardware profile: resolution, FPS, depth mode
+(\fBNONE\fR / \fBNEURAL_LIGHT\fR / \fBNEURAL\fR / \fBNEURAL_PLUS\fR), precision,
+confidence thresholds, stereo right-eye capture, IMU, and ISP settings.
+.SH FILES
+.TP
+.I weights/hoop-yolo26s-pose.pt
+Active backboard/hoop YOLO26s-Pose checkpoint.
+.TP
+.I weights/ball-yolo26n.pt
+Active basketball YOLO26n checkpoint.
+.TP
+.I docs/PROTOCOL.md
+Cross-project ZMQ/UDP payload schema, RPC commands, recording format, and Web API
+specification.
+.SH EXAMPLES
+.TP
+Start background service with ZED 2i (Jetson Orin / Linux):
+.B rimsight server --backend zed
+.TP
+Start headless server without Web UI:
+.B rimsight server --backend zed --no-web
+.TP
+Start monocular OpenCV server (macOS / Linux webcam):
+.B rimsight server --backend opencv --source auto
+.TP
+Replay a recorded session directory (reproducing stereo + IMU gravity):
+.B rimsight server --backend replay --source recordings/<session>
+.TP
+Export ONNX and compile native TensorRT FP16 engines on target GPU:
+.B rimsight export --format trt-native --target all
+.TP
+Inspect live ZMQ broadcast stream:
+.B rimsight listen --address tcp://127.0.0.1:5560
+.TP
+Query running server status or start recording remotely:
+.B rimsight ctl --address tcp://192.168.1.100:5561 status
+.br
+.B rimsight ctl --address tcp://192.168.1.100:5561 record-start --tag exp1
+.SH SEE ALSO
+.BR rimsight (1),
+.I docs/PROTOCOL.md

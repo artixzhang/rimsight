@@ -305,8 +305,90 @@
     return `${v >= 0 ? "+" : ""}${v.toFixed(3)}`;
   }
 
+  function updateLatencyUI(lat) {
+    const totalEl = $("lat-total");
+    const tagEl = $("lat-tag");
+    const partsEl = $("lat-parts");
+    if (!lat || typeof lat.total_ms !== "number") {
+      totalEl.textContent = "--.- ms";
+      partsEl.textContent = "--";
+      return;
+    }
+
+    const total = Number(lat.total_ms) || 0;
+    const isE2E = lat.source === "hw_image_ts";
+    totalEl.textContent = `${total.toFixed(1)} ms`;
+    totalEl.classList.toggle("warn", total >= 40 && total < 70);
+    totalEl.classList.toggle("high", total >= 70);
+
+    tagEl.textContent = isE2E ? "E2E" : "SW";
+    tagEl.classList.toggle("e2e", isE2E);
+
+    const cam = lat.cam_ms;
+    const q = Number(lat.queue_ms) || 0;
+    const pre = Number(lat.pre_ms) || 0;
+    const hoop = Number(lat.hoop_ms) || 0;
+    const ball = Number(lat.ball_ms) || 0;
+    const s3d = Number(lat.solve_3d_ms) || 0;
+    const pub = Number(lat.pub_ms) || 0;
+
+    const inlineParts = [];
+    if (isE2E && typeof cam === "number") inlineParts.push(`cam ${cam.toFixed(1)}`);
+    inlineParts.push(`q ${q.toFixed(1)}`);
+    if (pre >= 0.1) inlineParts.push(`pre ${pre.toFixed(1)}`);
+    inlineParts.push(`hoop ${hoop.toFixed(1)}`);
+    inlineParts.push(`ball ${ball.toFixed(1)}`);
+    inlineParts.push(`3d ${s3d.toFixed(1)}`);
+    inlineParts.push(`pub ${pub.toFixed(1)}`);
+    partsEl.textContent = inlineParts.join(" · ");
+
+    const popMode = $("lat-pop-mode");
+    const barEl = $("lat-bar");
+    const rowsEl = $("lat-rows");
+    const noteEl = $("lat-pop-note");
+    if (!popMode || !barEl || !rowsEl || !noteEl) return;
+
+    popMode.textContent = isE2E ? "Hardware IMAGE TS → ZMQ" : "Software (Post-Read → ZMQ)";
+    const stages = [];
+    if (isE2E && typeof cam === "number") {
+      stages.push({ label: "Cam / USB / ZED SDK", val: cam, color: "#6366f1" });
+    }
+    stages.push(
+      { label: "Queue (Capture → Infer)", val: q, color: "#94a3b8" },
+      { label: "Preprocess (Letterbox)", val: pre, color: "#14b8a6" },
+      { label: "Hoop Detect + Track", val: hoop, color: "#0ea5e9" },
+      { label: "Ball Detect + Track", val: ball, color: "#f97316" },
+      { label: "3D Stereo/PnP + Filter", val: s3d, color: "#10b981" },
+      { label: "Payload + ZMQ Publish", val: pub, color: "#eab308" }
+    );
+
+    const sum = Math.max(
+      stages.reduce((acc, s) => acc + Math.max(0, s.val), 0),
+      0.1
+    );
+    barEl.innerHTML = stages
+      .filter((s) => s.val > 0.05)
+      .map((s) => `<div class="lat-seg" style="width:${((s.val / sum) * 100).toFixed(1)}%;background:${s.color}"></div>`)
+      .join("");
+
+    rowsEl.innerHTML = stages
+      .map(
+        (s) =>
+          `<div class="lat-row">` +
+          `<span class="lat-row-label"><i class="lat-swatch" style="background:${s.color}"></i>${s.label}</span>` +
+          `<span class="lat-row-val">${s.val.toFixed(1)} ms</span>` +
+          `</div>`
+      )
+      .join("");
+
+    noteEl.textContent = isE2E
+      ? "Measured from ZED hardware IMAGE capture timestamp to ZMQ publish (includes sensor readout, USB 3.0 transfer & ZED grab; excludes half exposure time)."
+      : "OpenCV / Replay does not expose hardware sensor timestamps, so internal camera exposure & USB driver buffering are not included.";
+  }
+
   function updateTelemetry(meta) {
     $("fps-pill").textContent = `${(meta.fps || 0).toFixed(1)} FPS`;
+    updateLatencyUI(meta.latency);
     $("solver-pill").textContent = (meta.solver_mode || "--").toUpperCase();
     $("cam-pill").textContent = meta.camera || "Camera";
 
@@ -515,6 +597,13 @@
       $("rec-stereo").checked = c.recording.record_stereo !== false;
       $("rec-annotated").checked = c.recording.record_annotated;
       $("rec-rgbd").checked = c.recording.record_rgbd;
+
+      $("sw-single-target").checked = c.network.broadcast_single_target !== false;
+      $("cfg-select-mode").value = c.network.target_select_mode || "continuity_conf";
+      $("net-basket-jump").value = c.network.basket_max_jump_m ?? 0.8;
+      $("net-ball-jump").value = c.network.ball_max_jump_m ?? 1.5;
+      $("net-jump-confirm").value = c.network.jump_confirm_frames ?? 4;
+      $("net-lock-timeout").value = c.network.target_lock_timeout_s ?? 1.0;
 
       renderEndpoints(stRes);
     } catch (err) {
@@ -1046,6 +1135,28 @@
   });
   $("btn-save-yaml-1").addEventListener("click", saveYaml);
   $("btn-save-yaml-2").addEventListener("click", saveYaml);
+  $("btn-save-yaml-3").addEventListener("click", saveYaml);
+
+  // Broadcast target filter controls
+  function applyNetworkFilter() {
+    const patch = {
+      network: {
+        broadcast_single_target: $("sw-single-target").checked,
+        target_select_mode: $("cfg-select-mode").value,
+        basket_max_jump_m: parseFloat($("net-basket-jump").value),
+        ball_max_jump_m: parseFloat($("net-ball-jump").value),
+        jump_confirm_frames: parseInt($("net-jump-confirm").value, 10),
+        target_lock_timeout_s: parseFloat($("net-lock-timeout").value),
+      },
+    };
+    return patchConfig(patch, "Broadcast filter updated");
+  }
+  $("sw-single-target").addEventListener("change", applyNetworkFilter);
+  $("cfg-select-mode").addEventListener("change", applyNetworkFilter);
+  $("btn-apply-network").addEventListener("click", applyNetworkFilter);
+  ["net-basket-jump", "net-ball-jump", "net-jump-confirm", "net-lock-timeout"].forEach((id) => {
+    $(id).addEventListener("change", applyNetworkFilter);
+  });
 
   // Recording start/stop
   $("btn-record").addEventListener("click", async () => {

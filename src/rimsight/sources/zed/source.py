@@ -36,8 +36,8 @@ def _import_pyzed() -> Any:
         raise RuntimeError(
             "ZED SDK Python API ('pyzed') is not installed in the current environment.\n"
             "Install the extra matching your local /usr/local/zed SDK version:\n"
-            "  - ZED SDK 5.5.x : uv sync --extra zed    && uv run --extra zed rimsight-server --backend zed\n"
-            "  - ZED SDK 5.0.x : uv sync --extra zed50  && uv run --extra zed50 rimsight-server --backend zed\n"
+            "  - ZED SDK 5.5.x : uv sync --extra zed    && uv run --frozen --extra zed rimsight server --backend zed\n"
+            "  - ZED SDK 5.0.x : uv sync --extra zed50  && uv run --frozen --extra zed50 rimsight server --backend zed\n"
             "Or switch camera.backend to 'opencv' or 'replay' in configs/rimsight.yaml."
         ) from exc
     except ImportError as exc:
@@ -412,8 +412,10 @@ class ZedSource(CameraProvider):
                     gravity_opt = gravity_opt.copy()
                     gravity_opt[0] = -gravity_opt[0]
 
+            hw_ts = False
             try:
                 ts_ns = int(self._cam.get_timestamp(sl.TIME_REFERENCE.IMAGE).get_nanoseconds())
+                hw_ts = bool(self._is_live and ts_ns > 0)
             except Exception:
                 ts_ns = time.time_ns()
 
@@ -432,6 +434,7 @@ class ZedSource(CameraProvider):
                 right_bgr=right_bgr,
                 stereo_baseline_m=self._baseline_m if right_bgr is not None else None,
                 gravity_opt=gravity_opt,
+                hw_timestamp=hw_ts,
                 intrinsics=intr,
                 metadata={
                     "backend": "zed",

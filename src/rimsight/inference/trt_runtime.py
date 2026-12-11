@@ -8,11 +8,15 @@ on Unitree G1 (JetPack 5.1.1 / CUDA 11.4 / TensorRT 8.5) with Python 3.12 as wel
 from __future__ import annotations
 
 import ctypes
+import dataclasses
+import datetime
 import hashlib
+import json
 import os
 import platform
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -160,12 +164,269 @@ def build_trt_library(*, force: bool = False, cache_dir: Path | None = None) -> 
     return so_path
 
 
+def engine_meta_path(engine_path: str | Path) -> Path:
+    """Return the sidecar metadata path `<engine>.meta.json` for a compiled TensorRT engine."""
+    p = Path(engine_path)
+    return p.with_name(p.name + ".meta.json")
+
+
+def sha256_file(path: str | Path, *, chunk_size: int = 1024 * 1024) -> str:
+    """Compute hex SHA-256 checksum of a file using chunked reads."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _format_mtime(ts: float | None) -> str:
+    if ts is None:
+        return "unknown"
+    return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def write_engine_metadata(
+    engine_path: str | Path,
+    *,
+    pt_path: str | Path | None = None,
+    onnx_path: str | Path | None = None,
+    imgsz: int | None = None,
+    fp16: bool | None = None,
+) -> Path:
+    """Write `<engine>.meta.json` recording source `.pt`/`.onnx` hashes and build metadata."""
+    eng = Path(engine_path).expanduser().resolve()
+    meta: dict[str, object] = {
+        "engine_name": eng.name,
+        "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if eng.exists():
+        meta["engine_mtime"] = eng.stat().st_mtime
+        meta["engine_size"] = eng.stat().st_size
+    if imgsz is not None:
+        meta["imgsz"] = int(imgsz)
+    if fp16 is not None:
+        meta["fp16"] = bool(fp16)
+
+    if pt_path is not None:
+        pt = Path(pt_path).expanduser().resolve()
+        if pt.exists():
+            st = pt.stat()
+            meta["pt_name"] = pt.name
+            meta["pt_sha256"] = sha256_file(pt)
+            meta["pt_size"] = st.st_size
+            meta["pt_mtime"] = st.st_mtime
+
+    if onnx_path is not None:
+        ox = Path(onnx_path).expanduser().resolve()
+        if ox.exists():
+            st = ox.stat()
+            meta["onnx_name"] = ox.name
+            meta["onnx_sha256"] = sha256_file(ox)
+            meta["onnx_size"] = st.st_size
+            meta["onnx_mtime"] = st.st_mtime
+
+    meta_file = engine_meta_path(eng)
+    tmp_file = meta_file.with_suffix(".json.tmp")
+    tmp_file.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp_file.replace(meta_file)
+    return meta_file
+
+
+@dataclasses.dataclass
+class EngineFreshness:
+    stale: bool
+    reason: str
+    engine_path: Path
+    source_path: Path | None = None
+    engine_mtime: float | None = None
+    source_mtime: float | None = None
+    has_metadata: bool = False
+
+
+def check_engine_freshness(
+    engine_path: str | Path,
+    pt_path: str | Path | None = None,
+    *,
+    mtime_tolerance_s: float = 1.0,
+) -> EngineFreshness:
+    """Check whether a compiled TensorRT `.engine` is outdated relative to its `.pt` (or `.onnx`) source.
+
+    Uses SHA-256 recorded in `<engine>.meta.json` when available (catches content updates even when
+    timestamps are preserved by rsync/git), and falls back to file mtime comparison for legacy engines
+    built before metadata tracking was added.
+    """
+    eng = Path(engine_path).expanduser().resolve()
+    if not eng.exists():
+        return EngineFreshness(stale=False, reason="engine not found", engine_path=eng)
+
+    eng_mtime = eng.stat().st_mtime
+    meta: dict[str, object] | None = None
+    meta_file = engine_meta_path(eng)
+    if meta_file.exists():
+        try:
+            loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
+        except Exception:
+            meta = None
+
+    resolved_pt: Path | None = None
+    if pt_path is not None:
+        cand = Path(pt_path).expanduser().resolve()
+        if cand.suffix.lower() == ".pt" and cand.exists():
+            resolved_pt = cand
+    if resolved_pt is None:
+        sib_pt = eng.with_suffix(".pt")
+        if sib_pt.exists():
+            resolved_pt = sib_pt
+
+    if resolved_pt is not None:
+        pt_mtime = resolved_pt.stat().st_mtime
+        meta_pt_sha = meta.get("pt_sha256") if meta else None
+        if isinstance(meta_pt_sha, str) and meta_pt_sha:
+            cur_sha = sha256_file(resolved_pt)
+            if cur_sha != meta_pt_sha:
+                return EngineFreshness(
+                    stale=True,
+                    reason=(
+                        f".pt checkpoint checksum differs from the .pt used to build .engine "
+                        f"(current={cur_sha[:10]} != engine={meta_pt_sha[:10]})"
+                    ),
+                    engine_path=eng,
+                    source_path=resolved_pt,
+                    engine_mtime=eng_mtime,
+                    source_mtime=pt_mtime,
+                    has_metadata=True,
+                )
+            return EngineFreshness(
+                stale=False,
+                reason="up to date (.pt sha256 matches)",
+                engine_path=eng,
+                source_path=resolved_pt,
+                engine_mtime=eng_mtime,
+                source_mtime=pt_mtime,
+                has_metadata=True,
+            )
+
+        if pt_mtime > eng_mtime + float(mtime_tolerance_s):
+            return EngineFreshness(
+                stale=True,
+                reason=".pt checkpoint is newer than .engine",
+                engine_path=eng,
+                source_path=resolved_pt,
+                engine_mtime=eng_mtime,
+                source_mtime=pt_mtime,
+                has_metadata=meta is not None,
+            )
+        return EngineFreshness(
+            stale=False,
+            reason="up to date (mtime check)",
+            engine_path=eng,
+            source_path=resolved_pt,
+            engine_mtime=eng_mtime,
+            source_mtime=pt_mtime,
+            has_metadata=meta is not None,
+        )
+
+    # No .pt present (e.g. ONNX-only deploy): compare against sibling .onnx if available.
+    sib_onnx = eng.with_suffix(".onnx")
+    if sib_onnx.exists():
+        onnx_mtime = sib_onnx.stat().st_mtime
+        meta_onnx_sha = meta.get("onnx_sha256") if meta else None
+        if isinstance(meta_onnx_sha, str) and meta_onnx_sha:
+            cur_sha = sha256_file(sib_onnx)
+            if cur_sha != meta_onnx_sha:
+                return EngineFreshness(
+                    stale=True,
+                    reason=(
+                        f".onnx model checksum differs from the .onnx used to build .engine "
+                        f"(current={cur_sha[:10]} != engine={meta_onnx_sha[:10]})"
+                    ),
+                    engine_path=eng,
+                    source_path=sib_onnx,
+                    engine_mtime=eng_mtime,
+                    source_mtime=onnx_mtime,
+                    has_metadata=True,
+                )
+        elif onnx_mtime > eng_mtime + float(mtime_tolerance_s):
+            return EngineFreshness(
+                stale=True,
+                reason=".onnx model is newer than .engine",
+                engine_path=eng,
+                source_path=sib_onnx,
+                engine_mtime=eng_mtime,
+                source_mtime=onnx_mtime,
+                has_metadata=meta is not None,
+            )
+
+    return EngineFreshness(
+        stale=False,
+        reason="no newer source weights found",
+        engine_path=eng,
+        engine_mtime=eng_mtime,
+        has_metadata=meta is not None,
+    )
+
+
+def _infer_export_target(engine_path: Path, target_hint: str | None = None) -> str:
+    if target_hint in ("hoop", "ball", "all"):
+        return target_hint
+    name = engine_path.name.lower()
+    if "hoop" in name:
+        return "hoop"
+    if "ball" in name:
+        return "ball"
+    return "all"
+
+
+def warn_if_engine_stale(
+    engine_path: str | Path,
+    pt_path: str | Path | None = None,
+    *,
+    target_hint: str | None = None,
+    stream=None,
+) -> EngineFreshness:
+    """Emit a prominent terminal warning if `.engine` is older/different than its `.pt` weights."""
+    status = check_engine_freshness(engine_path, pt_path=pt_path)
+    if not status.stale:
+        return status
+
+    out = sys.stderr if stream is None else stream
+    target = _infer_export_target(status.engine_path, target_hint)
+    use_color = bool(hasattr(out, "isatty") and out.isatty() and not os.environ.get("NO_COLOR"))
+    c_warn = "\033[1;33m" if use_color else ""
+    c_cmd = "\033[1;36m" if use_color else ""
+    c_reset = "\033[0m" if use_color else ""
+
+    src_label = str(status.source_path) if status.source_path is not None else "(unknown)"
+    src_ext = status.source_path.suffix if status.source_path is not None else ".pt"
+    lines = [
+        f"{c_warn}{'=' * 76}",
+        f"[rimsight][WARNING] TensorRT .engine is OUTDATED compared to {src_ext} weights!",
+        f"  Engine : {status.engine_path}  (mtime: {_format_mtime(status.engine_mtime)})",
+        f"  Weights: {src_label}  (mtime: {_format_mtime(status.source_mtime)})",
+        f"  Reason : {status.reason}",
+        "  Notice : Continuing with the existing .engine (auto-rebuild is disabled).",
+        f"  Update : {c_cmd}rimsight export --format trt-native --target {target}{c_warn}",
+        f"           (Jetson/uv: {c_cmd}uv run --frozen --extra zed50 rimsight export --format trt-native --target {target}{c_warn})",
+        f"{'=' * 76}{c_reset}",
+    ]
+    print("\n".join(lines), file=out, flush=True)
+    return status
+
+
 def compile_onnx_to_engine(
     onnx_path: str | Path,
     engine_path: str | Path | None = None,
     *,
     fp16: bool = True,
     workspace_mb: int = 2048,
+    pt_path: str | Path | None = None,
+    imgsz: int | None = None,
+    write_meta: bool = True,
 ) -> Path:
     """Compile a portable .onnx model into a host-optimized TensorRT .engine using `trtexec`."""
     src = Path(onnx_path).expanduser().resolve()
@@ -205,6 +466,14 @@ def compile_onnx_to_engine(
     res = subprocess.run(cmd)
     if res.returncode != 0 or not dst.exists():
         raise RuntimeError(f"trtexec failed with exit code {res.returncode}")
+    if write_meta:
+        write_engine_metadata(
+            dst,
+            pt_path=pt_path,
+            onnx_path=src,
+            imgsz=imgsz,
+            fp16=fp16,
+        )
     print(f"[rimsight-trt] Engine ready -> {dst} ({dst.stat().st_size / (1024 * 1024):.1f} MB)")
     return dst
 
@@ -212,10 +481,21 @@ def compile_onnx_to_engine(
 class TensorRTRunner:
     """Zero-PyTorch-CUDA ctypes wrapper around a compiled TensorRT `.engine` file."""
 
-    def __init__(self, engine_path: str | Path, *, lib_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        engine_path: str | Path,
+        *,
+        lib_path: Path | None = None,
+        pt_path: str | Path | None = None,
+        target_hint: str | None = None,
+        warn_stale: bool = True,
+    ) -> None:
         self.engine_path = Path(engine_path).expanduser().resolve()
         if not self.engine_path.exists():
             raise FileNotFoundError(f"TensorRT engine not found: {self.engine_path}")
+
+        if warn_stale:
+            warn_if_engine_stale(self.engine_path, pt_path=pt_path, target_hint=target_hint)
 
         self.lib_path = lib_path if lib_path is not None else build_trt_library()
         self._lib = ctypes.CDLL(str(self.lib_path))
